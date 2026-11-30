@@ -19,7 +19,7 @@
         - Performance & capacity (CPU/Memory/Storage utilization)
         - Storage / datastores (full per-datastore table)
         - VM inventory / guest OS distribution
-        - Security & compliance (Lockdown Mode, Secure Boot, local accounts, syslog)
+        - Security & compliance (Secure Boot, local accounts, syslog)
         - Backup & disaster recovery
         - Action plan (itemized Warning/Critical findings)
         - Per-cluster breakdown
@@ -408,14 +408,6 @@ foreach ($VC in $Connections) {
                 }
             }
 
-            # Lockdown Mode
-            Invoke-SafeCheck -CheckName 'Lockdown mode' -VCenter $VCName -Site $Site -ObjectName $HName -Script {
-                $lockdown = $VMHost.ExtensionData.Config.LockdownMode
-                $enabled = $lockdown -ne 'lockdownDisabled'
-                New-Finding -Site $Site -VCenter $VCName -Area 'Security' -Cluster $ClusterName -Object $HName `
-                    -Item 'Lockdown Mode' -Value $lockdown -Status $(if ($enabled) {'Healthy'} else {'Warning'})
-            }
-
             # Local ESXi users - via esxcli (API-based, no SSH)
             Invoke-SafeCheck -CheckName 'Local ESXi users' -VCenter $VCName -Site $Site -ObjectName $HName -Script {
                 $esxcli = Get-EsxCli -VMHost $VMHost -Server $VC -V2
@@ -734,14 +726,9 @@ function Get-SiteDashboardSummary {
 
     # Security & compliance - per-host findings rolled up to one site-wide status + short display
     # text per item, in the same spirit as the old report's bullets but sized for a dashboard tile.
-    $lockdownRows   = @($SiteFindings | Where-Object { $_.Item -eq 'Lockdown Mode' })
     $secureBootRows = @($SiteFindings | Where-Object { $_.Item -eq 'Secure Boot' })
     $localAcctRows  = @($SiteFindings | Where-Object { $_.Item -eq 'Local Accounts' })
     $syslogRows     = @($SiteFindings | Where-Object { $_.Item -eq 'Syslog' })
-
-    $lockdownWorst = if ($lockdownRows.Count -gt 0) { Get-WorstStatus ($lockdownRows | Select-Object -ExpandProperty Status) } else { 'Unable to Check' }
-    $lockdownBad   = @($lockdownRows | Where-Object { $_.Status -ne 'Healthy' }).Count
-    $lockdownText  = if ($lockdownRows.Count -eq 0) { 'n/a' } elseif ($lockdownWorst -eq 'Healthy') { 'Enabled' } else { "Disabled on $lockdownBad host(s)" }
 
     $sbWorst = if ($secureBootRows.Count -gt 0) { Get-WorstStatus ($secureBootRows | Select-Object -ExpandProperty Status) } else { 'Unable to Check' }
     $sbBad   = @($secureBootRows | Where-Object { $_.Status -ne 'Healthy' }).Count
@@ -860,8 +847,6 @@ function Get-SiteDashboardSummary {
         NicRedundancyOk   = $NicRedundancyOk
         NicRedundancyText = $NicRedundancyText
         NetworkStatus     = $NetworkStatus
-        LockdownStatus    = $lockdownWorst
-        LockdownText      = $lockdownText
         SecureBootStatus  = $sbWorst
         SecureBootText    = $sbText
         LocalAcctStatus   = $acctWorst
@@ -1048,15 +1033,19 @@ function Write-DashboardHtml {
         $actionRows = if ($s.ActionItems.Count -gt 0) {
             ($s.ActionItems | ForEach-Object {
                 $sevClass = if ($_.Severity -eq 'High') { 'high' } else { 'med' }
-                $subtitle = if ($_.Notes) { "$($_.Object) - $($_.Notes)" } else { $_.Object }
 @"
-        <li><span class="sev $sevClass">$($_.Severity)</span><div class="txt"><strong>$(ConvertTo-HtmlSafe $_.Item): $(ConvertTo-HtmlSafe $_.Value)</strong><span>$(ConvertTo-HtmlSafe $subtitle)</span></div></li>
+          <div class="action-card $sevClass">
+            <div class="ac-head"><span class="sev-badge $sevClass">$($_.Severity)</span></div>
+            <div class="ac-title">$(ConvertTo-HtmlSafe $_.Item): $(ConvertTo-HtmlSafe $_.Value)</div>
+            <div class="ac-sub">$(ConvertTo-HtmlSafe $_.Object)</div>
+$(if ($_.Notes) { "            <div class=`"ac-notes`">$(ConvertTo-HtmlSafe $_.Notes)</div>" })
+          </div>
 "@
             }) -join "`n"
         } else { $null }
 
         $actionPlanBody = if ($actionRows) {
-            "<ul class=`"action-list`">`n$actionRows`n</ul>"
+            "<div class=`"action-grid`">`n$actionRows`n</div>"
         } else {
 @"
       <div class="center-callout">
@@ -1181,7 +1170,6 @@ $osRows
           <div class="panel" style="border-top-color:#2e7d32">
             <h3><span class="n" style="background:#2e7d32">&#128737;&#65039;</span>Security &amp; Compliance</h3>
             <div class="mini-grid">
-              <div class="mini-stat $(Get-MiniStatVariant $s.LockdownStatus)"><span class="mi-icon">&#128274;</span><span class="mi-val" style="font-size:14px">$(ConvertTo-HtmlSafe $s.LockdownText)</span><span class="mi-label">Lockdown Mode</span></div>
               <div class="mini-stat $(Get-MiniStatVariant $s.SecureBootStatus)"><span class="mi-icon">&#128737;&#65039;</span><span class="mi-val" style="font-size:14px">$(ConvertTo-HtmlSafe $s.SecureBootText)</span><span class="mi-label">Secure Boot</span></div>
               <div class="mini-stat $(Get-MiniStatVariant $s.LocalAcctStatus)"><span class="mi-icon">&#128100;</span><span class="mi-val" style="font-size:13px">$(ConvertTo-HtmlSafe $s.LocalAcctText)</span><span class="mi-label">Local ESXi Users</span></div>
               <div class="mini-stat $(Get-MiniStatVariant $s.SyslogStatus)"><span class="mi-icon">&#128221;</span><span class="mi-val" style="font-size:13px">$(ConvertTo-HtmlSafe $s.SyslogText)</span><span class="mi-label">Syslog Configured</span></div>
@@ -1318,14 +1306,15 @@ $clusterTableRows
   .os-track { flex:1; background:#eef1f4; border-radius:6px; height:14px; overflow:hidden; }
   .os-fill { height:100%; background:#1565C0; border-radius:6px; }
   .os-count { width:36px; text-align:right; font-weight:600; font-size:14px; }
-  .action-list { list-style:none; margin:0; padding:0; }
-  .action-list li { display:flex; gap:14px; padding:14px 0; border-bottom:1px solid #eee; align-items:flex-start; }
-  .action-list li:last-child { border-bottom:none; }
-  .action-list .sev { flex-shrink:0; padding:4px 12px; border-radius:6px; font-size:12px; font-weight:bold; white-space:nowrap; margin-top:2px; }
-  .action-list .sev.high { background:#fdecea; color:#c62828; }
-  .action-list .sev.med { background:#fff6e0; color:#8a6100; }
-  .action-list .txt strong { display:block; font-size:15px; color:#1a1a1a; }
-  .action-list .txt span { font-size:14px; color:#666; }
+  .action-grid { display:grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap:14px; }
+  .action-card { padding:14px 16px; border-radius:8px; background:#fff; border:1px solid #eee; border-left:5px solid #c62828; box-shadow:0 1px 3px rgba(0,0,0,0.08); display:flex; flex-direction:column; }
+  .action-card.med { border-left-color:#e6a100; }
+  .action-card .ac-head { margin-bottom:8px; }
+  .action-card .sev-badge { padding:4px 11px; border-radius:6px; font-size:11.5px; font-weight:bold; white-space:nowrap; background:#fdecea; color:#c62828; }
+  .action-card .sev-badge.med { background:#fff6e0; color:#8a6100; }
+  .action-card .ac-title { font-weight:bold; font-size:14px; color:#1a1a1a; margin-bottom:5px; line-height:1.3; }
+  .action-card .ac-sub { font-size:12.5px; color:#666; }
+  .action-card .ac-notes { font-size:12px; color:#8a6100; margin-top:6px; font-style:italic; }
   .standard-notes { list-style:disc; padding-left:20px; color:#666; font-size:14px; margin:14px 0 0; }
   .standard-notes li { margin-bottom:6px; }
   .summary-text { color:#444; font-size:15px; line-height:1.6; }
