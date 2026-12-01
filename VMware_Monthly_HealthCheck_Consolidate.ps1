@@ -56,7 +56,13 @@ param(
     },
 
     # Display order for site tabs/rows in the HTML dashboard (Overview always comes first).
-    [string[]]$DashboardSiteOrder = @('SF-AQ','SEVEN Tabuk','SEVEN ABHA','SEVEN ALhamra','SceneCinema')
+    [string[]]$DashboardSiteOrder = @('SF-AQ','SEVEN Tabuk','SEVEN ABHA','SEVEN ALhamra','SceneCinema'),
+
+    # Same thresholds as the collector scripts - the dashboard re-derives each site's rolled-up
+    # CPU/Memory/Storage status (not just what's already in the individual findings) using these,
+    # so they must match what was passed to the AMC/Other collector scripts.
+    [double]$CapacityWarningPct  = 80,
+    [double]$CapacityCriticalPct = 90
 )
 
 $ScriptBuild = '2026-12-01-01-consolidate'
@@ -106,6 +112,15 @@ function Invoke-SafeCheck {
         Write-CheckLog -VCenter $VCenter -Site $Site -Object $ObjectName -CheckName $CheckName -ErrorMessage $_.Exception.Message
         return $null
     }
+}
+
+# Also called directly by Section 3 below (re-deriving each site's rolled-up CPU/Memory/Storage
+# status), not just during collection - must exist before Section 3 runs.
+function Get-PctStatus {
+    param([double]$Pct)
+    if ($Pct -ge $CapacityCriticalPct) { return 'Critical' }
+    elseif ($Pct -ge $CapacityWarningPct) { return 'Warning' }
+    else { return 'Healthy' }
 }
 
 $PeriodDisplay = $null

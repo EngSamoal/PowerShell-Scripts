@@ -58,7 +58,13 @@ param(
 
     # Historical performance window label shown in the dashboard ("Last N Hours") - should match
     # what was passed to the two collector scripts for this run.
-    [int]$PerfHistoryHours = 24
+    [int]$PerfHistoryHours = 24,
+
+    # Same thresholds as the collector scripts - the dashboard re-derives each site's rolled-up
+    # CPU/Memory/Storage status (not just what's already in the individual findings) using these,
+    # so they must match what was passed to VMware_Weekly_HealthCheck_AMC.ps1/_Other.ps1.
+    [double]$CapacityWarningPct  = 80,
+    [double]$CapacityCriticalPct = 90
 )
 
 $ScriptBuild = '2026-12-01-02-consolidate'
@@ -107,6 +113,15 @@ function Invoke-SafeCheck {
         Write-CheckLog -VCenter $VCenter -Site $Site -Object $ObjectName -CheckName $CheckName -ErrorMessage $_.Exception.Message
         return $null
     }
+}
+
+# Also called directly by Section 3 below (re-deriving each site's rolled-up CPU/Memory/Storage
+# status), not just during collection - must exist before Section 3 runs.
+function Get-PctStatus {
+    param([double]$Pct)
+    if ($Pct -ge $CapacityCriticalPct) { return 'Critical' }
+    elseif ($Pct -ge $CapacityWarningPct) { return 'Warning' }
+    else { return 'Healthy' }
 }
 
 $SourceSummary = @()
