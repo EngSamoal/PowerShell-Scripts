@@ -66,8 +66,8 @@
     bad racks out of 15-20 is normal noise), a site typically only has a handful of protection
     groups, so any single failed backup job is itself worth flagging immediately.
 
-    This dashboard template covers 6 sites (AquaArabia, SixFlags, SceneCinema, SEVEN Tabuk,
-    SEVEN ABHA, SEVEN Alhamra) so it's ready to use as each site's data becomes available - a
+    This dashboard template covers 7 sites (AquaArabia, SixFlags, SceneCinema, SEVEN Tabuk,
+    SEVEN ABHA, SEVEN Alhamra, Golf) so it's ready to use as each site's data becomes available - a
     site with no CSV rows and no Storage row still gets its own tab and page, showing "There is
     no data provided yet" instead of being silently left out.
 
@@ -90,10 +90,15 @@ param(
     [string[]]$BackupCsvPaths = @(),
     [string]$StorageWorkbookPath = '',
 
+    # Reporting period shown on the dashboard (e.g. 1-October-2026 / 31-October-2026). Prompted
+    # for at run time when omitted; pressing Enter at the prompt accepts the previous month.
+    [string]$PeriodStart = '',
+    [string]$PeriodEnd = '',
+
     [string]$OutputPath = (Join-Path $PSScriptRoot "BackupStorage_HealthCheck_Reports")
 )
 
-$ScriptBuild = '2026-10-04-01-backupstorage-initial'
+$ScriptBuild = '2026-11-03-03-reporting-period'
 Write-Host "BackupStorage_Weekly_HealthCheck.ps1 - build $ScriptBuild" -ForegroundColor Magenta
 
 $ErrorActionPreference = 'Stop'
@@ -101,6 +106,32 @@ $ScriptStart = Get-Date
 $RunDate = $ScriptStart.ToString('yyyy-MM-dd')
 $RunDateDisplay = $ScriptStart.ToString('d-MMMM-yyyy', [System.Globalization.CultureInfo]::InvariantCulture)
 if (-not (Test-Path $OutputPath)) { New-Item -ItemType Directory -Path $OutputPath -Force | Out-Null }
+
+# ---- Reporting period (prompted when not passed as parameters) ----
+$Invariant = [System.Globalization.CultureInfo]::InvariantCulture
+$DateFormats = [string[]]@('d-MMMM-yyyy', 'd-MMM-yyyy', 'd MMMM yyyy', 'd MMM yyyy', 'yyyy-MM-dd', 'd/M/yyyy', 'dd/MM/yyyy')
+function Read-PeriodDate {
+    param([string]$Value, [string]$Label, [datetime]$Default)
+    while ($true) {
+        if (-not $Value) {
+            $Value = Read-Host "Enter $Label date (e.g. $($Default.ToString('d-MMMM-yyyy', $Invariant))) [Enter = $($Default.ToString('d-MMMM-yyyy', $Invariant))]"
+            if (-not $Value) { return $Default }
+        }
+        $parsed = [datetime]::MinValue
+        if ([datetime]::TryParseExact($Value.Trim(), $DateFormats, $Invariant, [System.Globalization.DateTimeStyles]::None, [ref]$parsed)) { return $parsed }
+        Write-Host "  '$Value' isn't a valid date - use a format like 1-October-2026." -ForegroundColor Yellow
+        $Value = ''
+    }
+}
+$prevMonthStart = (Get-Date -Day 1).Date.AddMonths(-1)
+$PeriodStartDate = Read-PeriodDate -Value $PeriodStart -Label 'reporting period START' -Default $prevMonthStart
+$PeriodEndDate   = Read-PeriodDate -Value $PeriodEnd   -Label 'reporting period END'   -Default $PeriodStartDate.AddMonths(1).AddDays(-1)
+while ($PeriodEndDate -lt $PeriodStartDate) {
+    Write-Host "  End date is before the start date - please re-enter." -ForegroundColor Yellow
+    $PeriodEndDate = Read-PeriodDate -Value '' -Label 'reporting period END' -Default $PeriodStartDate.AddMonths(1).AddDays(-1)
+}
+$PeriodDisplay = "$($PeriodStartDate.ToString('d-MMMM-yyyy', $Invariant)) to $($PeriodEndDate.ToString('d-MMMM-yyyy', $Invariant))"
+Write-Host "Reporting period: $PeriodDisplay" -ForegroundColor Cyan
 
 # ============================================================================
 # 0. LOGGING / SAFE-EXECUTION HELPERS (same pattern as Network_Weekly_HealthCheck.ps1)
@@ -185,6 +216,8 @@ function Find-HeaderRow {
 function Get-SiteForBackupRow {
     param([string]$ProtectionGroup, [string]$Source)
     if ($ProtectionGroup -match '^AQ-?') { return 'AquaArabia' }
+    if ($ProtectionGroup -match '^(GF-|Golf)') { return 'Golf' }
+    if ($Source -match 'golf|qicpg') { return 'Golf' }
     if ($Source -match 'sevenab')  { return 'SEVEN ABHA' }
     if ($Source -match 'seventb')  { return 'SEVEN Tabuk' }
     if ($Source -match 'sixflags') { return 'SixFlags' }
@@ -206,14 +239,16 @@ function ConvertTo-DataReadText {
 
 function Read-BackupCsvReport {
     param([string]$Path)
-    if (-not $Path -or -not (Test-Path $Path)) {
+    # Forgive a path typed without its ".csv" extension (Explorer hides it by default).
+    if ($Path -and -not (Test-Path -LiteralPath $Path) -and (Test-Path -LiteralPath "$Path.csv")) { $Path = "$Path.csv" }
+    if (-not $Path -or -not (Test-Path -LiteralPath $Path)) {
         if ($Path) { Write-CheckLog -Site 'n/a' -Object $Path -CheckName 'Backup CSV' -ErrorMessage 'File not found.' }
         return
     }
     Invoke-SafeCheck -Site 'n/a' -ObjectName $Path -CheckName 'Backup CSV' -Script {
         # A couple of report-header lines ("Report Name: ...", "Parameters = ...") sit above the
         # real header row - located by content, not assumed to be a fixed line number.
-        $lines = Get-Content -Path $Path
+        $lines = Get-Content -LiteralPath $Path
         $headerIndex = -1
         for ($i = 0; $i -lt $lines.Count; $i++) {
             if ($lines[$i] -match '^"?Protection Group"?,') { $headerIndex = $i; break }
@@ -289,12 +324,65 @@ $StorageSiteNameMap = @{
     'tabuk'       = 'SEVEN Tabuk'
     'abha'        = 'SEVEN ABHA'
     'alhamra'     = 'SEVEN Alhamra'
+    'golf'        = 'Golf'
+    'sf'          = 'SixFlags'
 }
 
 function ConvertFrom-CapacityNumber {
     param([string]$Text)
     if ($Text -match '([\d.]+)') { return [double]$Matches[1] }
     return $null
+}
+
+# Weekly checklist layout ("Weekly_HealthCheck_Storage&Backup_all_sites_<date>.xlsx"): one tab per
+# site named SF/Tabuk/Abha/Alhamra/Golf, each with a Category / Check Item / ... / Current Value /
+# Status / Severity / Ticket / Action Taken table. Only non-backup rows are kept (backup comes
+# from the Cohesity CSVs). Returns how many site tabs were read.
+function Read-StorageChecklistWorkbook {
+    param($Workbook, [string]$Path)
+    $sitesRead = 0
+    foreach ($ws in $Workbook.Worksheets) {
+        $key = ($ws.Name -replace '\s+', ' ').Trim().ToLower()
+        if (-not $StorageSiteNameMap.ContainsKey($key)) { continue }
+        $site = $StorageSiteNameMap[$key]
+        $hdr = Find-HeaderRow -Worksheet $ws -Labels @('Category', 'Check Item', 'Status')
+        if (-not $hdr) {
+            Write-CheckLog -Site $site -Object $ws.Name -CheckName 'Storage checklist' -ErrorMessage 'Could not locate the Category/Check Item/Status header on this tab.'
+            continue
+        }
+        Invoke-SafeCheck -Site $site -ObjectName $ws.Name -CheckName 'Storage checklist' -Script {
+            $cols = $hdr.Columns
+            $extra = @{}
+            for ($c = 1; $c -le 20; $c++) {
+                $v = "$($ws.Cells.Item($hdr.Row, $c).Value2)".Trim()
+                if ($v -match '^Current Value') { $extra.Current = $c }
+                elseif ($v -ieq 'Severity') { $extra.Severity = $c }
+                elseif ($v -match '^Ticket') { $extra.Ticket = $c }
+                elseif ($v -match '^Action Taken') { $extra.Action = $c }
+            }
+            $cellText = { param($c) if ($c) { ("$($ws.Cells.Item($r, $c).Text)".Trim() -replace '\|', '/') } else { '' } }
+
+            $used = $ws.UsedRange
+            $lastRow = $used.Row + $used.Rows.Count - 1
+            for ($r = $hdr.Row + 1; $r -le $lastRow; $r++) {
+                $checkItem = & $cellText $cols['Check Item']
+                if (-not $checkItem) { continue }
+                $category = & $cellText $cols['Category']
+                if ($category -match 'Cohesity|Backup') { continue }
+                $rawStatus = & $cellText $cols['Status']
+                $status = switch -regex ($rawStatus) {
+                    '^Critical' { 'Critical' }
+                    '^Warning'  { 'Warning' }
+                    '^Healthy'  { 'Healthy' }
+                    default     { 'Information' }
+                }
+                $value = "$category|$(& $cellText $extra.Current)|$(& $cellText $extra.Severity)|$(& $cellText $extra.Ticket)|$(& $cellText $extra.Action)|$rawStatus"
+                New-Finding -Site $site -Area 'StorageCheck' -Group $site -Object $checkItem -Item 'Storage Check' -Value $value -Status $status
+            }
+        }
+        $sitesRead++
+    }
+    return $sitesRead
 }
 
 function Read-StorageWorkbook {
@@ -311,7 +399,11 @@ function Read-StorageWorkbook {
             if ($hdr) { $ws = $candidate; break }
         }
         if (-not $ws) {
-            Write-CheckLog -Site 'n/a' -Object $Path -CheckName 'Storage Capacity by Site table' -ErrorMessage 'Could not locate the Site/Total Capacity/Used Capacity/Free Capacity header on any tab.'
+            # Not the capacity-table layout - try the weekly checklist layout (one tab per site).
+            $sitesRead = Read-StorageChecklistWorkbook -Workbook $wb -Path $Path
+            if (-not $sitesRead) {
+                Write-CheckLog -Site 'n/a' -Object $Path -CheckName 'Storage workbook' -ErrorMessage 'Neither a Site/Total Capacity/Used Capacity/Free Capacity table nor per-site Category/Check Item/Status checklist tabs were found.'
+            }
             return
         }
         Invoke-SafeCheck -Site 'n/a' -ObjectName $ws.Name -CheckName 'Storage Capacity by Site table' -Script {
@@ -367,7 +459,7 @@ function Read-StorageWorkbook {
 # ============================================================================
 # This dashboard's 6 sites, in display order - not derived from any workbook content, since
 # Backup and Storage each only have rows for whichever sites currently have data.
-$SiteDisplayOrder = @('AquaArabia', 'SixFlags', 'SceneCinema', 'SEVEN Tabuk', 'SEVEN ABHA', 'SEVEN Alhamra')
+$SiteDisplayOrder = @('AquaArabia', 'SixFlags', 'SceneCinema', 'SEVEN Tabuk', 'SEVEN ABHA', 'SEVEN Alhamra', 'Golf')
 
 if ($BackupCsvPaths -and $BackupCsvPaths.Count -gt 0) {
     Write-Host "`n=== Collecting Backup ===" -ForegroundColor Green
@@ -510,13 +602,32 @@ function Get-SiteStorageSummary {
     param([string]$SiteLabel)
     $f = $Global:AllResults | Where-Object { $_.Site -eq $SiteLabel -and $_.Area -eq 'Storage' } | Select-Object -First 1
     if (-not $f) {
-        return [pscustomobject]@{ HasData = $false; Status = 'NoData'; TotalCapacity = ''; UsedCapacity = ''; FreeCapacity = ''; UsedPct = $null; Model = '' }
+        $checkFindings = @($Global:AllResults | Where-Object { $_.Site -eq $SiteLabel -and $_.Area -eq 'StorageCheck' })
+        if ($checkFindings.Count -gt 0) {
+            $checks = @(foreach ($cf in $checkFindings) {
+                $p = $cf.Value -split '\|'
+                [pscustomobject]@{
+                    CheckItem = $cf.Object; Category = $p[0]; Current = $p[1]; Severity = $p[2]
+                    Ticket = $p[3]; Action = $p[4]; RawStatus = $p[5]; Status = $cf.Status
+                }
+            })
+            $crit = @($checks | Where-Object { $_.Status -eq 'Critical' }).Count
+            $warn = @($checks | Where-Object { $_.Status -eq 'Warning' }).Count
+            $ok   = @($checks | Where-Object { $_.Status -eq 'Healthy' }).Count
+            $overall = if ($crit -gt 0) { 'Critical' } elseif ($warn -gt 0) { 'Warning' } else { 'Healthy' }
+            return [pscustomobject]@{
+                HasData = $true; Mode = 'Checklist'; Status = $overall; Checks = $checks
+                CriticalCount = $crit; WarningCount = $warn; HealthyCount = $ok; Model = 'HPE Alletra'
+            }
+        }
+        return [pscustomobject]@{ HasData = $false; Mode = ''; Status = 'NoData'; TotalCapacity = ''; UsedCapacity = ''; FreeCapacity = ''; UsedPct = $null; Model = '' }
     }
     $p = $f.Value -split '\|'
     $usedPctVal = $null
     if ($p[3]) { try { $usedPctVal = [double]$p[3] } catch { } }
     [pscustomobject]@{
         HasData       = $true
+        Mode          = 'Capacity'
         Status        = $f.Status
         TotalCapacity = $p[0]
         UsedCapacity  = $p[1]
@@ -637,6 +748,24 @@ function Write-DashboardHtml {
           </div>
         </div>
 "@
+        } elseif ($storage.Mode -eq 'Checklist') {
+            $storageColor = $healthColor[$storage.Status]
+            $checkRows = ($storage.Checks | ForEach-Object {
+                $pillText = if ($_.RawStatus) { $_.RawStatus } else { 'Not Checked' }
+                $cur = if ($_.Current) { $_.Current } else { '-' }
+                $sev = if ($_.Severity) { $_.Severity } else { '-' }
+                $act = if ($_.Action) { $_.Action } else { '-' }
+                "<tr><td>$(ConvertTo-HtmlSafe $_.CheckItem)</td><td>$(ConvertTo-HtmlSafe $cur)</td><td>$(Get-StatusPillHtml -Status $_.Status -Text $pillText)</td><td>$(ConvertTo-HtmlSafe $sev)</td><td>$(ConvertTo-HtmlSafe $act)</td></tr>"
+            }) -join "`n"
+@"
+        <div class="panel panel-full" style="border-top-color:$storageColor">
+          <h3><span class="n" style="background:$storageColor">&#128451;&#65039;</span>Storage <span style="font-weight:normal;font-size:14px;color:#999">($(ConvertTo-HtmlSafe $storage.Model) - $($storage.Checks.Count) checks: $($storage.HealthyCount) healthy, $($storage.WarningCount) warning, $($storage.CriticalCount) critical)</span>$(Get-StatusPillHtml -Status $storage.Status -Text $storage.Status)</h3>
+          <table class="checks">
+            <tr><th>Check</th><th>Current Value / Evidence</th><th>Status</th><th>Severity</th><th>Action Taken / Required</th></tr>
+$checkRows
+          </table>
+        </div>
+"@
         } else {
             $storageColor = $healthColor[$storage.Status]
             $pctText = if ($storage.UsedPct -ne $null) { "{0:N1}%" -f $storage.UsedPct } else { 'n/a' }
@@ -664,7 +793,7 @@ function Write-DashboardHtml {
         <div class="site-hero" style="border-left-color:$color">
           <h1>$(ConvertTo-HtmlSafe $s.Site)</h1>
           <span class="badge big" style="background:$color">No Backup Solution - Risk Communicated</span>
-          <div class="meta">Report generated $(ConvertTo-HtmlSafe $RunDateDisplay)</div>
+          <div class="meta">Reporting period $(ConvertTo-HtmlSafe $PeriodDisplay) - report generated $(ConvertTo-HtmlSafe $RunDateDisplay)</div>
         </div>
         <div class="panel panel-full risk-panel" style="border-top-color:$color">
           <h3><span class="n" style="background:$color">&#9888;&#65039;</span>Backup</h3>
@@ -681,7 +810,7 @@ $storagePanel
         <div class="site-hero" style="border-left-color:$color">
           <h1>$(ConvertTo-HtmlSafe $s.Site)</h1>
           <span class="badge big" style="background:$color">$(ConvertTo-HtmlSafe $healthLabelText.NoData)</span>
-          <div class="meta">Report generated $(ConvertTo-HtmlSafe $RunDateDisplay)</div>
+          <div class="meta">Reporting period $(ConvertTo-HtmlSafe $PeriodDisplay) - report generated $(ConvertTo-HtmlSafe $RunDateDisplay)</div>
         </div>
         <div class="panel panel-full nodata-panel">
           <p class="nodata-text-big">There is no data provided yet</p>
@@ -717,7 +846,7 @@ $storagePanel
         <div class="site-hero" style="border-left-color:$color">
           <h1>$(ConvertTo-HtmlSafe $s.Site)</h1>
           <span class="badge big" style="background:$color">$(ConvertTo-HtmlSafe $healthLabelText[$s.OverallHealth])</span>
-          <div class="meta">Report generated $(ConvertTo-HtmlSafe $RunDateDisplay)</div>
+          <div class="meta">Reporting period $(ConvertTo-HtmlSafe $PeriodDisplay) - report generated $(ConvertTo-HtmlSafe $RunDateDisplay)</div>
         </div>
 
         <div class="risk-row big">
@@ -765,6 +894,7 @@ $storagePanel
   .dashboard-header { width:100%; text-align:left; background:#1E3A5F; border-radius:10px; padding:26px 32px; margin:24px 0 0; box-sizing:border-box; }
   .dashboard-header h1 { color:#fff; font-size:36px; }
   .dashboard-header .subtitle { color:rgba(255,255,255,0.8); margin:8px 0 0; font-size:16px; }
+  .dashboard-header .subtitle.period { color:#fff; font-size:20px; font-weight:bold; margin-top:10px; }
   .overview-box { display:flex; justify-content:center; align-items:center; width:100%; text-align:center; margin-top:16px; font-size:52px; letter-spacing:1px; padding:34px 32px; min-height:0; box-sizing:border-box; }
   .tabs { display:grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap:20px; padding:24px 0 20px; position:sticky; top:0; background:#eef1f5; z-index:10; border-bottom:1px solid #dfe3e8; margin-bottom:32px; }
   .page { display:none; }
@@ -833,6 +963,9 @@ $storagePanel
   .storage-card .meter-track { height:12px; border-radius:6px; overflow:hidden; background:#eef2f5; margin-bottom:8px; }
   .storage-card .meter-fill { height:100%; border-radius:6px; }
   .storage-card .storage-pct { font-size:13px; color:#666; font-weight:600; margin-bottom:12px; }
+  table.checks { width:100%; border-collapse:collapse; font-size:14px; }
+  table.checks th { text-align:left; color:#666; font-weight:600; padding:8px 6px; border-bottom:2px solid #ddd; }
+  table.checks td { padding:8px 6px; border-bottom:1px solid #eee; vertical-align:top; }
 
   /* No-data placeholder (template site, or a site's Storage panel until that data is supplied) */
   .nodata-panel { text-align:center; padding:48px 24px; }
@@ -843,6 +976,7 @@ $storagePanel
 <body>
   <div class="dashboard-header">
     <h1>Backup &amp; Storage Monthly Health Check - Dashboard</h1>
+    <p class="subtitle period">Reporting period: $(ConvertTo-HtmlSafe $PeriodDisplay)</p>
     <p class="subtitle">Generated $(ConvertTo-HtmlSafe $RunDateDisplay) - $($summaries.Count) site(s)</p>
   </div>
 
@@ -900,6 +1034,7 @@ Invoke-SafeCheck -CheckName 'Dashboard generation' -Site 'n/a' -ObjectName 'Dash
 $LogPath = Join-Path $OutputPath "BackupStorage_Weekly_HealthCheck_$RunDate.log"
 $LogLines = @()
 $LogLines += "Backup & Storage Weekly Health Check run - $($ScriptStart.ToString('u')) - build $ScriptBuild"
+$LogLines += "Reporting period: $PeriodDisplay"
 $LogLines += "Sites processed: $($SiteLabels -join ', ')"
 $LogLines += "Total findings collected: $($Global:AllResults.Count)"
 $LogLines += "Total collection failures: $($Global:FailureLog.Count)"
