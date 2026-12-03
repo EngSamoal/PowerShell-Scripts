@@ -193,7 +193,7 @@ function Find-HeaderRow {
     for ($r = 1; $r -le $MaxRow; $r++) {
         $found = @{}
         for ($c = 1; $c -le $MaxCol; $c++) {
-            $v = $Worksheet.Cells.Item($r, $c).Value2
+            $v = $Worksheet.Cells[$r, $c].Value
             if ($null -eq $v) { continue }
             $vs = "$v".Trim()
             foreach ($lab in $Labels) {
@@ -341,9 +341,9 @@ function ConvertFrom-CapacityNumber {
 # Status / Severity / Ticket / Action Taken table. Only non-backup rows are kept (backup comes
 # from the Cohesity CSVs). Returns how many site tabs were read.
 function Read-StorageChecklistWorkbook {
-    param($Workbook, [string]$Path)
+    param($Package, [string]$Path)
     $sitesRead = 0
-    foreach ($ws in $Workbook.Worksheets) {
+    foreach ($ws in $Package.Workbook.Worksheets) {
         $key = ($ws.Name -replace '\s+', ' ').Trim().ToLower()
         if (-not $StorageSiteNameMap.ContainsKey($key)) { continue }
         $site = $StorageSiteNameMap[$key]
@@ -356,16 +356,15 @@ function Read-StorageChecklistWorkbook {
             $cols = $hdr.Columns
             $extra = @{}
             for ($c = 1; $c -le 20; $c++) {
-                $v = "$($ws.Cells.Item($hdr.Row, $c).Value2)".Trim()
+                $v = "$($ws.Cells[$hdr.Row, $c].Value)".Trim()
                 if ($v -match '^Current Value') { $extra.Current = $c }
                 elseif ($v -ieq 'Severity') { $extra.Severity = $c }
                 elseif ($v -match '^Ticket') { $extra.Ticket = $c }
                 elseif ($v -match '^Action Taken') { $extra.Action = $c }
             }
-            $cellText = { param($c) if ($c) { ("$($ws.Cells.Item($r, $c).Text)".Trim() -replace '\|', '/') } else { '' } }
+            $cellText = { param($c) if ($c) { ("$($ws.Cells[$r, $c].Text)".Trim() -replace '\|', '/') } else { '' } }
 
-            $used = $ws.UsedRange
-            $lastRow = $used.Row + $used.Rows.Count - 1
+            $lastRow = $ws.Dimension.End.Row
             for ($r = $hdr.Row + 1; $r -le $lastRow; $r++) {
                 $checkItem = & $cellText $cols['Check Item']
                 if (-not $checkItem) { continue }
@@ -388,21 +387,21 @@ function Read-StorageChecklistWorkbook {
 }
 
 function Read-StorageWorkbook {
-    param($Excel, [string]$Path)
+    param([string]$Path)
     if (-not $Path -or -not (Test-Path $Path)) {
         if ($Path) { Write-CheckLog -Site 'n/a' -Object $Path -CheckName 'Storage workbook' -ErrorMessage 'File not found.' }
         return
     }
-    $wb = $Excel.Workbooks.Open($Path, 0, $true)
+    $pkg = Open-ExcelPackage -Path $Path
     try {
         $hdr = $null; $ws = $null
-        foreach ($candidate in $wb.Worksheets) {
+        foreach ($candidate in $pkg.Workbook.Worksheets) {
             $hdr = Find-HeaderRow -Worksheet $candidate -Labels @('Site', 'Total Capacity', 'Used Capacity', 'Free Capacity')
             if ($hdr) { $ws = $candidate; break }
         }
         if (-not $ws) {
             # Not the capacity-table layout - try the weekly checklist layout (one tab per site).
-            $sitesRead = Read-StorageChecklistWorkbook -Workbook $wb -Path $Path
+            $sitesRead = Read-StorageChecklistWorkbook -Package $pkg -Path $Path
             if (-not $sitesRead) {
                 Write-CheckLog -Site 'n/a' -Object $Path -CheckName 'Storage workbook' -ErrorMessage 'Neither a Site/Total Capacity/Used Capacity/Free Capacity table nor per-site Category/Check Item/Status checklist tabs were found.'
             }
@@ -413,14 +412,13 @@ function Read-StorageWorkbook {
             $siteCol = $cols['Site']; $totalCol = $cols['Total Capacity']; $usedCol = $cols['Used Capacity']; $freeCol = $cols['Free Capacity']
             $modelCol = $null
             for ($c = 1; $c -le 20; $c++) {
-                $v = $ws.Cells.Item($hdr.Row, $c).Value2
+                $v = $ws.Cells[$hdr.Row, $c].Value
                 if ($null -ne $v -and "$v".Trim() -ieq 'Model') { $modelCol = $c; break }
             }
 
-            $used = $ws.UsedRange
-            $lastRow = $used.Row + $used.Rows.Count - 1
+            $lastRow = $ws.Dimension.End.Row
             for ($r = $hdr.Row + 1; $r -le $lastRow; $r++) {
-                $siteVal = $ws.Cells.Item($r, $siteCol).Value2
+                $siteVal = $ws.Cells[$r, $siteCol].Value
                 if (-not $siteVal -or "$siteVal".Trim() -eq '') { continue }
                 $rawSite = "$siteVal".Trim()
                 if ($rawSite -ieq 'Grand Total') { continue }
@@ -432,10 +430,10 @@ function Read-StorageWorkbook {
                 }
                 $site = $StorageSiteNameMap[$key]
 
-                $totalText = "$($ws.Cells.Item($r, $totalCol).Value2)".Trim()
-                $usedText  = "$($ws.Cells.Item($r, $usedCol).Value2)".Trim()
-                $freeText  = "$($ws.Cells.Item($r, $freeCol).Value2)".Trim()
-                $model     = if ($modelCol) { "$($ws.Cells.Item($r, $modelCol).Value2)".Trim() } else { '' }
+                $totalText = "$($ws.Cells[$r, $totalCol].Value)".Trim()
+                $usedText  = "$($ws.Cells[$r, $usedCol].Value)".Trim()
+                $freeText  = "$($ws.Cells[$r, $freeCol].Value)".Trim()
+                $model     = if ($modelCol) { "$($ws.Cells[$r, $modelCol].Value)".Trim() } else { '' }
 
                 $totalN = ConvertFrom-CapacityNumber $totalText
                 $usedN  = ConvertFrom-CapacityNumber $usedText
@@ -451,8 +449,7 @@ function Read-StorageWorkbook {
             }
         }
     } finally {
-        $wb.Close($false)
-        [System.Runtime.Interopservices.Marshal]::ReleaseComObject($wb) | Out-Null
+        Close-ExcelPackage $pkg -NoSave
     }
 }
 
@@ -473,21 +470,12 @@ if ($BackupCsvPaths -and $BackupCsvPaths.Count -gt 0) {
 }
 
 if ($StorageWorkbookPath -and (Test-Path $StorageWorkbookPath)) {
-    $Excel = $null
-    try {
-        $Excel = New-Object -ComObject Excel.Application
-        $Excel.Visible = $false
-        $Excel.DisplayAlerts = $false
-    } catch {
-        throw "Microsoft Excel is not available via COM automation on this machine - cannot read the Storage workbook. $($_.Exception.Message)"
+    if (-not (Get-Module -ListAvailable -Name ImportExcel)) {
+        throw "The ImportExcel PowerShell module is not installed (reads the Storage workbook directly - no Excel installation or sign-in required). Run: Install-Module ImportExcel -Scope CurrentUser"
     }
-    try {
-        Write-Host "`n=== Collecting Storage ===" -ForegroundColor Green
-        Read-StorageWorkbook -Excel $Excel -Path $StorageWorkbookPath
-    } finally {
-        $Excel.Quit()
-        [System.Runtime.Interopservices.Marshal]::ReleaseComObject($Excel) | Out-Null
-    }
+    Import-Module ImportExcel -ErrorAction SilentlyContinue
+    Write-Host "`n=== Collecting Storage ===" -ForegroundColor Green
+    Read-StorageWorkbook -Path $StorageWorkbookPath
 } else {
     if ($StorageWorkbookPath) { Write-CheckLog -Site 'n/a' -Object $StorageWorkbookPath -CheckName 'Storage workbook' -ErrorMessage 'File not found.' }
     Write-Host "No -StorageWorkbookPath supplied - every site's Storage section shows 'There is no data provided yet'." -ForegroundColor Yellow
