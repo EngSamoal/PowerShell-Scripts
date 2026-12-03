@@ -224,6 +224,8 @@ function Get-SiteForBackupRow {
     if ($ProtectionGroup -match '^AB-') { return 'SEVEN ABHA' }
     if ($ProtectionGroup -match '^TB-') { return 'SEVEN Tabuk' }
     if ($ProtectionGroup -match '^SF-') { return 'SixFlags' }
+    if ($ProtectionGroup -match '^HA-') { return 'SEVEN ALhamra' }
+    if ($Source -match 'sevenha') { return 'SEVEN ALhamra' }
     return $null
 }
 
@@ -508,7 +510,7 @@ function ConvertTo-Slug {
 }
 
 $NoBackupSolutionSites = @{
-    'SceneCinema' = 'Backup solution license has expired - this environment currently has no backup solution in place. This is a known risk and has already been communicated to management.'
+    'SceneCinema' = 'Cohesity Virtual Edition protection is in place for Scene Cinema PAN and RGL. The remaining sites will be onboarded after completion of the Nutanix deployment.'
 }
 
 function Get-SiteDashboardSummary {
@@ -516,14 +518,15 @@ function Get-SiteDashboardSummary {
     $SiteFindings = @($Global:AllResults | Where-Object { $_.Site -eq $SiteLabel -and $_.Area -eq 'Backup' })
     if ($SiteFindings.Count -eq 0) {
         if ($NoBackupSolutionSites.ContainsKey($SiteLabel)) {
-            # A deliberately different case from "no data yet": there IS no backup solution at
-            # this site at all (expired license) - a real, already-escalated risk, not a pending
-            # data-collection gap - so it counts as Critical rather than the neutral NoData bucket.
+            # A deliberately different case from "no data yet": backup coverage here is known and
+            # partial (Cohesity Virtual Edition covers some clusters, others pending onboarding) -
+            # a real, already-communicated status, not a pending data-collection gap - so it counts
+            # as Warning rather than the neutral NoData bucket.
             return [pscustomobject]@{
                 Site             = $SiteLabel
                 HasData          = $true
                 NoBackupSolution = $true
-                OverallHealth    = 'Critical'
+                OverallHealth    = 'Warning'
                 CriticalCount    = 0
                 WarningCount     = 0
                 HealthyCount     = 0
@@ -695,7 +698,7 @@ function Write-DashboardHtml {
         if ($s.NoBackupSolution) {
 @"
       <div class="ov-card" onclick="showPage('$slug')" style="border-top-color:$color">
-        <div class="ov-head"><h2>$(ConvertTo-HtmlSafe $s.Site)</h2><span class="badge" style="background:$color">No Backup Solution - Risk Communicated</span></div>
+        <div class="ov-head"><h2>$(ConvertTo-HtmlSafe $s.Site)</h2><span class="badge" style="background:$color">Partial Backup Coverage</span></div>
         <p class="risk-text">$(ConvertTo-HtmlSafe $s.SummaryText)</p>
         <span class="ov-link">View Page &rarr;</span>
       </div>
@@ -792,7 +795,7 @@ $checkRows
       <section class="page" id="page-$slug" data-site="$(ConvertTo-HtmlSafe $s.Site)">
         <div class="site-hero" style="border-left-color:$color">
           <h1>$(ConvertTo-HtmlSafe $s.Site)</h1>
-          <span class="badge big" style="background:$color">No Backup Solution - Risk Communicated</span>
+          <span class="badge big" style="background:$color">Partial Backup Coverage</span>
           <div class="meta">Reporting period $(ConvertTo-HtmlSafe $PeriodDisplay) - report generated $(ConvertTo-HtmlSafe $RunDateDisplay)</div>
         </div>
         <div class="panel panel-full risk-panel" style="border-top-color:$color">
