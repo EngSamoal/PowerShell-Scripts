@@ -9,7 +9,7 @@
 .DESCRIPTION
     Split out of VMware_Weekly_HealthCheck.ps1 because the main jump server cannot reliably reach
     AMC's vCenter. Run this script from the main jump server for SF-AQ / SEVEN Tabuk / SEVEN ABHA /
-    SEVEN ALhamra (whatever vCenters are connected here), run VMware_Weekly_HealthCheck_AMC.ps1
+    SEVEN ALhamra / Golf (whatever vCenters are connected here), run VMware_Weekly_HealthCheck_AMC.ps1
     from a jump server inside AMC for AMC itself, then run
     VMware_Weekly_HealthCheck_Consolidate.ps1 with both JSON exports to produce ONE combined
     dashboard, identical in style/format to the single-script version.
@@ -38,7 +38,7 @@
     amc-vc.amc.local -> AMC).
 
 .EXAMPLE
-    # From the main jump server, already connected to SF-AQ/Tabuk/ABHA/ALhamra vCenters:
+    # From the main jump server, already connected to SF-AQ/Tabuk/ABHA/ALhamra/Golf vCenters:
     .\VMware_Weekly_HealthCheck_Other.ps1
 #>
 
