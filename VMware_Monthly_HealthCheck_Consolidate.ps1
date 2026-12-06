@@ -53,10 +53,11 @@ param(
         'SEVEN ABHA'    = @{ Appliance = 'Cohesity'; Schedule = '2:00 AM'; Retention = '15 Day - 4 Weeks - 1 Month'; Status = 'Healthy' }
         'SEVEN ALhamra' = @{ Status = 'Manual/External Required'; Notes = 'Site recently handed over - backup management not yet handed over to this team.' }
         'SceneCinema'   = @{ Appliance = 'Veeam'; Schedule = '5:00 AM'; Retention = '15 Day - 4 Weeks - 1 Month'; Status = 'Critical'; Notes = 'Veeam license expired' }
+        'Golf'          = @{ Status = 'Manual/External Required'; Notes = 'Newly onboarded site - backup management not yet handed over to this team.' }
     },
 
     # Display order for site tabs/rows in the HTML dashboard (Overview always comes first).
-    [string[]]$DashboardSiteOrder = @('SF-AQ','SEVEN Tabuk','SEVEN ABHA','SEVEN ALhamra','SceneCinema'),
+    [string[]]$DashboardSiteOrder = @('SF-AQ','SEVEN Tabuk','SEVEN ABHA','SEVEN ALhamra','SceneCinema','Golf'),
 
     # Same thresholds as the collector scripts - the dashboard re-derives each site's rolled-up
     # CPU/Memory/Storage status (not just what's already in the individual findings) using these,
