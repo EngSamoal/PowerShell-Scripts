@@ -5,15 +5,33 @@
   Reads the .xlsx directly and never changes it. Excel and extra modules are not needed.
   Works in Windows PowerShell 5.1 and PowerShell 7. Logos are embedded in the HTML.
 .EXAMPLE
+  Run it without anything (or right-click > Run with PowerShell). It asks for the Excel file, then opens the dashboard.
+.EXAMPLE
   .\New-RackWiseDashboard.ps1 -Path "C:\Reports\Aquarabia DC RackWise_HealthCheck V1 - 06th December 2026.xlsx"
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][string]$Path,
+    [string]$Path,       # leave out and the script asks for it
     [string]$OutFile,   # default: same folder and name as the workbook, .html
     [switch]$Open
 )
 $ErrorActionPreference = 'Stop'
+
+# No path given: ask for it, open the dashboard at the end and keep the window open
+$asked = -not $Path
+if ($asked) {
+    $Open = $true
+    do {
+        $Path = "$(Read-Host 'Excel file path')".Trim().Trim('"', "'").Trim()
+        $ok = $Path -and $Path -like '*.xlsx' -and (Test-Path -LiteralPath $Path -PathType Leaf)
+        if (-not $ok) { Write-Host 'File not found, or not an .xlsx file. Try again (Ctrl+C to stop).' -ForegroundColor Yellow }
+    } until ($ok)
+}
+trap {
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    if ($asked) { $null = Read-Host 'Press Enter to close' }
+    exit 1
+}
 
 $file = Get-Item -LiteralPath $Path
 if (-not $OutFile) { $OutFile = [IO.Path]::ChangeExtension($file.FullName, '.html') }
@@ -147,3 +165,4 @@ draw();
 Write-Host "Sheets: $($names -join ', ')"
 Write-Host "Dashboard: $OutFile"
 if ($Open) { Invoke-Item -LiteralPath $OutFile }
+if ($asked) { $null = Read-Host 'Done. Press Enter to close' }
