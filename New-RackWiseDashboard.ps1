@@ -5,13 +5,14 @@
   Reads the .xlsx directly and never changes it. Excel and extra modules are not needed.
   Works in Windows PowerShell 5.1 and PowerShell 7. Logos are embedded in the HTML.
 .EXAMPLE
-  .\New-RackWiseDashboard.ps1 -Path "C:\Reports\Aquarabia DC RackWise_HealthCheck V1 - 06th December 2026.xlsx"
+  .\New-RackWiseDashboard.ps1 "C:\temp\Aquarabia DC RackWise_HealthCheck V1 - 06th December 2026.xlsx"
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Path,
     [string]$OutFile,   # default: same folder and name as the workbook, .html
-    [switch]$Open
+    [switch]$Open,      # not needed any more: the dashboard always opens (kept so old commands still work)
+    [switch]$NoOpen     # make the file without opening it
 )
 $ErrorActionPreference = 'Stop'
 
@@ -146,4 +147,4 @@ draw();
 
 Write-Host "Sheets: $($names -join ', ')"
 Write-Host "Dashboard: $OutFile"
-if ($Open) { Invoke-Item -LiteralPath $OutFile }
+if (-not $NoOpen) { Invoke-Item -LiteralPath $OutFile }
