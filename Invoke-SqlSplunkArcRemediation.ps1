@@ -7,6 +7,7 @@ if (-not (Test-Path $ListFile)) { throw "Create $ListFile first: line 1 = vCente
 $Lines    = @(Get-Content $ListFile | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 $VCenter  = $Lines[0]
 $AllIPs   = @($Lines | Select-Object -Skip 1)
+if (-not $AllIPs -or ($AllIPs | Where-Object { $_ -notmatch '^\d{1,3}(\.\d{1,3}){3}$' })) { throw "$ListFile is wrong: line 1 = vCenter IP, then one server IP per line (IPs, not names)." }
 $Work     = 'C:\temp\Remediation'
 $CredFile = "$Work\ha-cred.xml"
 $SqlBuild = '16.0.4335.5'
@@ -118,7 +119,7 @@ function New-HaSnapshot([string]$ip) {
     Select-Object VM, Name, Created | Format-List
 }
 function Assert-HaSnapshot($vm) {
-  if (-not (Get-Snapshot -VM $vm | Where-Object { $_.Name -like 'Pre-Remediation-*' })) { throw "$($vm.Name): take the snapshot first (New-HaSnapshot)" }
+  if (-not (Get-Snapshot -VM $vm | Where-Object { $_.Name -like 'Pre-Remediation-*' -or $_.Name -like 'Vulnerability Remediation*' })) { throw "$($vm.Name): take the snapshot first (New-HaSnapshot)" }
 }
 
 function Install-HaSql([string]$ip) {
