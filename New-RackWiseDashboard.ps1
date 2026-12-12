@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
   Builds the Aquarabia DC rack health dashboard (one HTML file) from a RackWise HealthCheck workbook.
 .DESCRIPTION
