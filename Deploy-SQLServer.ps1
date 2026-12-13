@@ -13,10 +13,15 @@
       - vmlist.txt with one VM name per line (same file/format as the Splunk deploy script).
 
     SCOPE - CheckOnly vs real install:
-      -CheckOnly is fully working today: it enumerates whatever SQL Server instance(s) exist on
-      each VM (named or default, there is no assumption of exactly one), reports each instance's
-      service status/version/edition, and - if $RequiredSqlVersion below is set - flags
-      compliant/outdated/newer-than-required, same logic style as the Splunk script.
+      -CheckOnly is fully working today and checks for ANYTHING SQL-related, not just a running
+      Database Engine: it enumerates whatever SQL Server Database Engine instance(s) exist on each
+      VM (named or default, no assumption of exactly one) with service status/version/edition; any
+      other SQL-related installed software (SSMS, ODBC Driver for SQL Server, SQL Server Native
+      Client, SSRS/SSAS/SSIS, LocalDB, command line utilities, etc.) via the installed-programs
+      registry; and any SQL-named Windows service not already tied to a Database Engine instance
+      (e.g. SQL Server Browser/Agent). If $RequiredSqlVersion below is set, Database Engine
+      instances are flagged compliant/outdated/newer-than-required, same logic style as the Splunk
+      script - other SQL-related software/services are reported informationally (Action=Detected).
 
       The real install/upgrade path is NOT YET IMPLEMENTED. Unlike the Splunk UF (a single
       portable .msi copyable with one guest-ops file transfer), a real SQL Server setup needs its
@@ -44,7 +49,7 @@ param(
 
 #region ======================= CONFIGURATION =======================
 
-$ScriptBuild = '2026.12.13-1'
+$ScriptBuild = '2026.12.13-2'
 
 # SQL Server version this fleet must be running after this script completes, e.g. '16.0.4165.4'
 # for a specific SQL 2022 CU. Leave as $null to run in pure inventory mode (report what's
@@ -210,11 +215,13 @@ function Invoke-GuestScriptWithRetry {
 # GuestCredentialStatus column.
 $Template_SqlDetection = @'
 $result = [ordered]@{
-    IsAdmin       = $false
-    IsAdminError  = $null
-    UserName      = $null
-    InstanceCount = 0
-    Instances     = @()
+    IsAdmin            = $false
+    IsAdminError       = $null
+    UserName           = $null
+    InstanceCount      = 0
+    Instances          = @()
+    SqlRelatedSoftware = @()
+    SqlRelatedServices = @()
 }
 try {
     $id = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -269,6 +276,43 @@ foreach ($basePath in $basePaths) {
 }
 $result.InstanceCount = $instances.Count
 $result.Instances = $instances
+
+# Broader net, not just the Database Engine: anything SQL-related installed on this box, via the
+# standard installed-programs (Add/Remove Programs) registry entries - catches SSMS, ODBC Driver
+# for SQL Server, SQL Server Native Client, Reporting/Analysis/Integration Services, LocalDB,
+# command line utilities, etc., not just a running Database Engine instance.
+$sqlSoftware = @()
+foreach ($uninstallPath in @(
+    'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
+    'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
+)) {
+    Get-ItemProperty -Path $uninstallPath -ErrorAction SilentlyContinue |
+        Where-Object { $_.DisplayName -and $_.DisplayName -match 'SQL' } |
+        ForEach-Object {
+            $sqlSoftware += [ordered]@{
+                DisplayName    = $_.DisplayName
+                DisplayVersion = $_.DisplayVersion
+                Publisher      = $_.Publisher
+            }
+        }
+}
+$result.SqlRelatedSoftware = $sqlSoftware
+
+# Any SQL-named Windows service NOT already accounted for by the Database Engine instance loop
+# above (e.g. SQL Server Browser, SQL Server Agent, SQL Writer, SSAS/SSRS/SSIS services) - so a
+# service-only footprint is still caught even without a matching installed-programs entry.
+$instanceServiceNames = @($instances | ForEach-Object { $_.ServiceName })
+$sqlServices = @()
+Get-Service -ErrorAction SilentlyContinue |
+    Where-Object { ($_.Name -match 'SQL' -or $_.DisplayName -match 'SQL') -and ($instanceServiceNames -notcontains $_.Name) } |
+    ForEach-Object {
+        $sqlServices += [ordered]@{
+            Name        = $_.Name
+            DisplayName = $_.DisplayName
+            Status      = $_.Status.ToString()
+        }
+    }
+$result.SqlRelatedServices = $sqlServices
 
 [PSCustomObject]$result | ConvertTo-Json -Compress -Depth 5
 '@
@@ -382,7 +426,7 @@ function Build-SqlDashboardHtml {
 
     $kpi = ''
     $kpi += Get-KpiCard 'Total VMs' $Summary['Total VMs'] '#1D4E79'
-    $kpi += Get-KpiCard 'Instances Found' $Summary['Instances Found'] '#1D4E79'
+    $kpi += Get-KpiCard 'SQL Components Found' $Summary['SQL Components Found'] '#1D4E79'
     $kpi += Get-KpiCard 'Already Compliant / Running' $Summary['Already Compliant'] '#1F8A4C'
     $kpi += Get-KpiCard 'Not Installed' $Summary['Not Installed'] '#6B7683'
     $kpi += Get-KpiCard 'Needs Attention' $Summary['Needs Attention'] '#C77700'
@@ -540,7 +584,16 @@ foreach ($vmName in $vmNames) {
         $baseRow.GuestCredentialStatus = if ($status.IsAdmin) { 'Valid (Administrator)' } else { 'Valid (NOT Administrator)' }
         Write-Host "  [diag] Guest user: $($status.UserName)" -ForegroundColor DarkGray
 
-        if ($status.InstanceCount -eq 0) {
+        # "Anything SQL-related" - not just a running Database Engine instance: also count
+        # installed SQL-related software (SSMS, ODBC driver, SSRS/SSAS/SSIS, etc.) and any
+        # SQL-named service not already tied to a Database Engine instance above. Wrapped in
+        # @() before .Count - a single JSON match can deserialize as one bare object instead of
+        # a 1-element array (the same PS/JSON collapse quirk documented elsewhere in this repo).
+        $sqlSoftwareFound = @($status.SqlRelatedSoftware)
+        $sqlServicesFound = @($status.SqlRelatedServices)
+        $anyFound = ($status.InstanceCount -gt 0) -or ($sqlSoftwareFound.Count -gt 0) -or ($sqlServicesFound.Count -gt 0)
+
+        if (-not $anyFound) {
             $action = if ($CheckOnly) { 'Would Install' } else { 'Not Installed' }
             $instanceRows += [PSCustomObject](@{} + $baseRow + [ordered]@{
                 InstanceName    = '(none)'
@@ -549,7 +602,7 @@ foreach ($vmName in $vmNames) {
                 FinalVersion    = ''
                 Action          = $action
                 Result          = if ($CheckOnly) { "Check Only - $action" } else { 'Not Installed' }
-                Notes           = 'No SQL Server instance found on this VM.'
+                Notes           = 'Nothing SQL-related found on this VM (no Database Engine instance, installed software, or SQL-named service).'
                 FailureReason   = ''
             })
         } else {
@@ -595,6 +648,37 @@ foreach ($vmName in $vmNames) {
                     Action          = $action
                     Result          = $result
                     Notes           = $notes
+                    FailureReason   = ''
+                })
+            }
+
+            # Other SQL-related software found (SSMS, ODBC driver, SSRS/SSAS/SSIS, LocalDB, etc.) -
+            # informational, not subject to the version-compliance logic above since it isn't the
+            # Database Engine.
+            foreach ($sw in $sqlSoftwareFound) {
+                $instanceRows += [PSCustomObject](@{} + $baseRow + [ordered]@{
+                    InstanceName    = $sw.DisplayName
+                    ServiceStatus   = $null
+                    PreviousVersion = $sw.DisplayVersion
+                    FinalVersion    = $sw.DisplayVersion
+                    Action          = 'Detected'
+                    Result          = 'SQL-Related Software Found'
+                    Notes           = if ($sw.Publisher) { "Publisher: $($sw.Publisher)" } else { '' }
+                    FailureReason   = ''
+                })
+            }
+
+            # SQL-named services not already covered by a Database Engine instance row above
+            # (e.g. SQL Server Browser, SQL Server Agent, SSAS/SSRS/SSIS services).
+            foreach ($svc in $sqlServicesFound) {
+                $instanceRows += [PSCustomObject](@{} + $baseRow + [ordered]@{
+                    InstanceName    = $svc.DisplayName
+                    ServiceStatus   = $svc.Status
+                    PreviousVersion = ''
+                    FinalVersion    = ''
+                    Action          = 'Detected'
+                    Result          = 'SQL-Related Service Found'
+                    Notes           = "Service name: $($svc.Name)"
                     FailureReason   = ''
                 })
             }
@@ -660,7 +744,7 @@ foreach ($r in $results) {
 
 $summary = [ordered]@{
     'Total VMs'          = $totalVMs
-    'Instances Found'    = $instancesFound
+    'SQL Components Found'    = $instancesFound
     'Already Compliant'  = $compliantCount
     'Not Installed'      = $notInstalledCount
     'Needs Attention'    = $needsAttentionCount
