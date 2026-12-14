@@ -25,7 +25,7 @@
 
 #region ======================= CONFIGURATION =======================
 
-$ScriptBuild = '2026.12.14-1'
+$ScriptBuild = '2026.12.14-2'
 
 $VmListPath          = 'C:\temp\vmlist.txt'
 $GuestCredentialPath = 'C:\temp\wincred.xml'
@@ -285,6 +285,11 @@ function Build-SqlDashboardHtml {
   .badge{display:inline-block;width:120px;text-align:center;padding:4px 0;border-radius:4px;font-size:11.5px;font-weight:700;color:#fff;white-space:nowrap;}
   .badge.b-green{background:#1F8A4C;} .badge.b-grey{background:#6B7683;} .badge.b-red{background:#C0392B;}
   .reason-cell{color:var(--muted);font-size:11.5px;white-space:normal;max-width:600px;}
+  .filter-bar{display:flex;align-items:center;gap:10px;margin-bottom:14px;flex-wrap:wrap;}
+  .filter-bar input[type="text"]{flex:1;min-width:220px;padding:8px 12px;border:1px solid var(--line);
+       border-radius:8px;font-size:13px;}
+  .filter-bar select{padding:8px 12px;border:1px solid var(--line);border-radius:8px;font-size:13px;background:#fff;}
+  .filter-count{font-size:12px;color:var(--muted);white-space:nowrap;}
   footer{margin-top:24px;font-size:12px;color:var(--muted);}
   @media (max-width:1100px){.kpi{grid-template-columns:repeat(2,1fr);}}
 '@
@@ -358,8 +363,17 @@ $kpi  </div>
 
   <div class="panel">
     <h2>Per-VM Results</h2>
+    <div class="filter-bar">
+      <input type="text" id="filterText" placeholder="Filter by VM or instance name...">
+      <select id="filterResult">
+        <option value="">All Results</option>
+        <option value="Installed">Installed</option>
+        <option value="Not Installed">Not Installed</option>
+      </select>
+      <span id="filterCount" class="filter-count"></span>
+    </div>
     <div style="overflow-x:auto;">
-    <table class="ex-table">
+    <table class="ex-table" id="resultsTable">
       <thead>
         <tr><th>VM Name</th><th>Instance Name</th><th>Build Number</th><th>Result</th><th>Duration</th></tr>
       </thead>
@@ -368,6 +382,36 @@ $rows      </tbody>
     </table>
     </div>
   </div>
+
+  <script>
+    (function() {
+      var textInput = document.getElementById('filterText');
+      var resultSelect = document.getElementById('filterResult');
+      var countEl = document.getElementById('filterCount');
+      var rows = document.querySelectorAll('#resultsTable tbody tr');
+
+      function applyFilter() {
+        var text = textInput.value.trim().toLowerCase();
+        var result = resultSelect.value;
+        var shown = 0;
+        rows.forEach(function(row) {
+          var vmName = row.cells[0].textContent.toLowerCase();
+          var instanceName = row.cells[1].textContent.toLowerCase();
+          var rowResult = row.cells[3].textContent.trim();
+          var matchesText = !text || vmName.indexOf(text) !== -1 || instanceName.indexOf(text) !== -1;
+          var matchesResult = !result || rowResult === result;
+          var visible = matchesText && matchesResult;
+          row.style.display = visible ? '' : 'none';
+          if (visible) { shown++; }
+        });
+        countEl.textContent = 'Showing ' + shown + ' of ' + rows.length + ' rows';
+      }
+
+      textInput.addEventListener('input', applyFilter);
+      resultSelect.addEventListener('change', applyFilter);
+      applyFilter();
+    })();
+  </script>
 
 $failedSection
   <footer>
