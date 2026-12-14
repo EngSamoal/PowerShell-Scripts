@@ -570,7 +570,7 @@ function Write-DashboardHtml {
     # Distinct heavy tab color per site, cycling through this palette by position - never the
     # green/amber/red health colors, which already mean something specific elsewhere (risk badges,
     # KPI tiles). The Overview tab keeps its own fixed navy.
-    $tabPalette = @('#2563EB','#7C3AED','#0D9488','#C026D3','#EA580C','#4F46E5','#DB2777','#0EA5E9')
+    $tabPalette = @('#2563EB','#0EA5E9','#0D9488','#C026D3','#EA580C','#4F46E5','#DB2777','#38BDF8')
 
     # Fixed decorative palette for the 5 non-status tiles on every site page (ESXi Hosts, Clusters,
     # VMs, ESXi Version, Storage Type), plus dedicated colors for the DRS/HA status tiles - all 7
