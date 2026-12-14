@@ -1,13 +1,15 @@
 <#
     Deploy-SQLServer.ps1
 
-    Checks whether anything SQL-related is installed on a list of Windows VMs in vCenter, using
-    PowerCLI Guest Operations (VMware Tools) exclusively - no WinRM, same approach as
+    Checks whether SQL Server (the Database Engine itself - not SSMS, ODBC drivers, or other
+    SQL-related tooling) is installed on a list of Windows VMs in vCenter, using PowerCLI Guest
+    Operations (VMware Tools) exclusively - no WinRM, same approach as
     Deploy-SplunkUniversalForwarder.ps1 in this repo, and the same dashboard style.
 
-    This is a pure installed/not-installed check - no service status check, no version check, no
-    install/upgrade capability at all. It always runs in check-only mode (there is no switch for
-    it, because there is no other mode).
+    This is a pure installed/not-installed check - no service running/stopped check, no version
+    compliance check, no install/upgrade capability at all. It always runs in check-only mode
+    (there is no switch for it, because there is no other mode). The build number of each
+    Database Engine instance found is reported informationally (not compared against anything).
 
     Prerequisites:
       - Already connected to the target vCenter via Connect-VIServer before running this script.
@@ -16,20 +18,14 @@
         the Splunk deploy script).
       - vmlist.txt with one VM name per line (same file/format as the Splunk deploy script).
 
-    Detection covers anything SQL-related, not just a running Database Engine:
-      - SQL Server Database Engine instance(s) (named or default) via the standard registry
-        instance-names key.
-      - Any other SQL-related installed software (SSMS, ODBC Driver for SQL Server, SQL Server
-        Native Client, SSRS/SSAS/SSIS, LocalDB, command line utilities, etc.) via the
-        installed-programs registry.
-      - Any SQL-named Windows service not already tied to a Database Engine instance above
-        (e.g. SQL Server Browser/Agent).
-    A VM is reported "Not Installed" only when none of the above are found at all.
+    Detection: SQL Server Database Engine instance(s) (named or default, no assumption of exactly
+    one) via the standard registry instance-names key. A VM is reported "Not Installed" only when
+    no Database Engine instance is found at all.
 #>
 
 #region ======================= CONFIGURATION =======================
 
-$ScriptBuild = '2026.12.13-3'
+$ScriptBuild = '2026.12.14-1'
 
 $VmListPath          = 'C:\temp\vmlist.txt'
 $GuestCredentialPath = 'C:\temp\wincred.xml'
@@ -159,22 +155,18 @@ function Invoke-GuestScriptWithRetry {
 
 #region ======================= GUEST-SIDE DETECTION SCRIPT =======================
 
-# Pure existence check - no service running-state and no version is read or evaluated. Three
-# independent signals, any one of which means "something SQL-related is installed":
-#   1. SQL Server Database Engine instance name(s), via the standard registry instance-names key
-#      (both native and WOW6432Node paths, for 32-bit SQL on a 64-bit OS).
-#   2. Any installed-programs (Add/Remove Programs) entry whose DisplayName contains "SQL" -
-#      catches SSMS, ODBC Driver for SQL Server, SSRS/SSAS/SSIS, LocalDB, command line tools, etc.
-#   3. Any SQL-named Windows service not already matched to a Database Engine instance above.
-# Also reports guest admin status (SID-based, not token-elevation based) for diagnostics.
+# Pure existence check for the SQL Server Database Engine ONLY (not SSMS, ODBC drivers, or other
+# SQL-related tooling) - no service running/stopped state is read or evaluated. For each Database
+# Engine instance found (named or default, both native and WOW6432Node registry paths, for 32-bit
+# SQL on a 64-bit OS), also reads its build number informationally (Setup\PatchLevel, falling back
+# to Setup\Version) - this is reported, not compared against anything. Also reports guest admin
+# status (SID-based, not token-elevation based) for diagnostics.
 $Template_SqlDetection = @'
 $result = [ordered]@{
-    IsAdmin            = $false
-    IsAdminError       = $null
-    UserName           = $null
-    DbEngineInstances  = @()
-    SqlRelatedSoftware = @()
-    SqlRelatedServices = @()
+    IsAdmin           = $false
+    IsAdminError      = $null
+    UserName          = $null
+    DbEngineInstances = @()
 }
 try {
     $id = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -185,8 +177,8 @@ try {
     $result.IsAdminError = $_.Exception.Message
 }
 
-$instanceNames = @()
-$instanceServiceNames = @()
+$seen = @{}
+$instances = @()
 foreach ($basePath in @(
     'HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\Instance Names\SQL',
     'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Microsoft SQL Server\Instance Names\SQL'
@@ -194,29 +186,27 @@ foreach ($basePath in @(
     if (-not (Test-Path -LiteralPath $basePath)) { continue }
     $key = Get-Item -LiteralPath $basePath
     foreach ($instanceName in $key.GetValueNames()) {
-        if ($instanceNames -contains $instanceName) { continue }
-        $instanceNames += $instanceName
-        $instanceServiceNames += if ($instanceName -eq 'MSSQLSERVER') { 'MSSQLSERVER' } else { "MSSQL`$$instanceName" }
+        if ($seen.ContainsKey($instanceName)) { continue }
+        $seen[$instanceName] = $true
+        $instanceId = $key.GetValue($instanceName)
+
+        $buildNumber = $null
+        foreach ($setupPath in @(
+            "HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\$instanceId\Setup",
+            "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Microsoft SQL Server\$instanceId\Setup"
+        )) {
+            if (Test-Path -LiteralPath $setupPath) {
+                $props = Get-ItemProperty -LiteralPath $setupPath -ErrorAction SilentlyContinue
+                if ($props.PSObject.Properties['PatchLevel']) { $buildNumber = $props.PatchLevel }
+                elseif ($props.PSObject.Properties['Version']) { $buildNumber = $props.Version }
+                break
+            }
+        }
+
+        $instances += [ordered]@{ InstanceName = $instanceName; BuildNumber = $buildNumber }
     }
 }
-$result.DbEngineInstances = $instanceNames
-
-$sqlSoftware = @()
-foreach ($uninstallPath in @(
-    'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
-    'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
-)) {
-    Get-ItemProperty -Path $uninstallPath -ErrorAction SilentlyContinue |
-        Where-Object { $_.DisplayName -and $_.DisplayName -match 'SQL' } |
-        ForEach-Object { $sqlSoftware += $_.DisplayName }
-}
-$result.SqlRelatedSoftware = $sqlSoftware
-
-$sqlServices = @()
-Get-Service -ErrorAction SilentlyContinue |
-    Where-Object { ($_.Name -match 'SQL' -or $_.DisplayName -match 'SQL') -and ($instanceServiceNames -notcontains $_.Name) } |
-    ForEach-Object { $sqlServices += $_.DisplayName }
-$result.SqlRelatedServices = $sqlServices
+$result.DbEngineInstances = $instances
 
 [PSCustomObject]$result | ConvertTo-Json -Compress -Depth 5
 '@
@@ -315,6 +305,7 @@ function Build-SqlDashboardHtml {
         $rows += "          <tr>`n" +
             "            <td>$(ConvertTo-HtmlSafe $r.VMName)</td>`n" +
             "            <td>$(ConvertTo-HtmlSafe $r.InstanceName)</td>`n" +
+            "            <td>$(ConvertTo-HtmlSafe $r.BuildNumber)</td>`n" +
             "            <td><span class=`"badge $badgeClass`">$(ConvertTo-HtmlSafe $r.Result)</span></td>`n" +
             "            <td>$(ConvertTo-HtmlSafe $r.Duration)</td>`n" +
             "          </tr>`n"
@@ -358,7 +349,7 @@ $css
 
   <header class="hero">
     <h1 class="report-h1">SQL Installation Check</h1>
-    <p class="report-sub">Checks whether anything SQL-related is installed on each VM</p>
+    <p class="report-sub">Checks whether SQL Server is installed on each VM</p>
     <div class="mode-badge">CHECK ONLY - NO CHANGES MADE</div>
   </header>
 
@@ -370,7 +361,7 @@ $kpi  </div>
     <div style="overflow-x:auto;">
     <table class="ex-table">
       <thead>
-        <tr><th>VM Name</th><th>Instance Name</th><th>Result</th><th>Duration</th></tr>
+        <tr><th>VM Name</th><th>Instance Name</th><th>Build Number</th><th>Result</th><th>Duration</th></tr>
       </thead>
       <tbody>
 $rows      </tbody>
@@ -380,8 +371,10 @@ $rows      </tbody>
 
 $failedSection
   <footer>
-    Generated by Deploy-SQLServer.ps1 (build $ScriptBuild). Installed/Not Installed only - no
-    service status or version is checked, and nothing is ever installed by this script.
+    Generated by Deploy-SQLServer.ps1 (build $ScriptBuild). Checks the SQL Server Database Engine
+    only (not SSMS or other SQL-related tooling) - Installed/Not Installed, build number shown
+    informationally. No service status or version compliance is checked, and nothing is ever
+    installed by this script.
   </footer>
 
 </div>
@@ -454,20 +447,12 @@ foreach ($vmName in $vmNames) {
         # instead of a 1-element array (the same PS/JSON collapse quirk documented elsewhere in
         # this repo).
         $dbEngineInstances = @($status.DbEngineInstances)
-        $sqlSoftwareFound  = @($status.SqlRelatedSoftware)
-        $sqlServicesFound  = @($status.SqlRelatedServices)
 
-        if ($dbEngineInstances.Count -eq 0 -and $sqlSoftwareFound.Count -eq 0 -and $sqlServicesFound.Count -eq 0) {
-            $rowsForThisVm += [PSCustomObject]@{ VMName = $vmName; InstanceName = '(none)'; Result = 'Not Installed'; Duration = '' }
+        if ($dbEngineInstances.Count -eq 0) {
+            $rowsForThisVm += [PSCustomObject]@{ VMName = $vmName; InstanceName = '(none)'; BuildNumber = ''; Result = 'Not Installed'; Duration = '' }
         } else {
             foreach ($inst in $dbEngineInstances) {
-                $rowsForThisVm += [PSCustomObject]@{ VMName = $vmName; InstanceName = $inst; Result = 'Installed'; Duration = '' }
-            }
-            foreach ($sw in $sqlSoftwareFound) {
-                $rowsForThisVm += [PSCustomObject]@{ VMName = $vmName; InstanceName = $sw; Result = 'Installed'; Duration = '' }
-            }
-            foreach ($svc in $sqlServicesFound) {
-                $rowsForThisVm += [PSCustomObject]@{ VMName = $vmName; InstanceName = $svc; Result = 'Installed'; Duration = '' }
+                $rowsForThisVm += [PSCustomObject]@{ VMName = $vmName; InstanceName = $inst.InstanceName; BuildNumber = $inst.BuildNumber; Result = 'Installed'; Duration = '' }
             }
         }
 
@@ -486,7 +471,8 @@ foreach ($vmName in $vmNames) {
             $row.Duration = $duration
             $results.Add($row)
             $color = if ($row.Result -eq 'Installed') { 'Green' } else { 'DarkGray' }
-            Write-Host "  [$($row.InstanceName)] $($row.Result)" -ForegroundColor $color
+            $buildText = if ($row.BuildNumber) { " (build $($row.BuildNumber))" } else { '' }
+            Write-Host "  [$($row.InstanceName)]$buildText $($row.Result)" -ForegroundColor $color
         }
     }
 }
