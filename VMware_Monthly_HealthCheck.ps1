@@ -1126,10 +1126,10 @@ function Write-DashboardHtml {
     $totalHosts  = ($summaries | Measure-Object -Property HostCount -Sum).Sum
     $totalVMs    = ($summaries | Measure-Object -Property VmCount -Sum).Sum
 
-    # Distinct dark, solid color per site, cycling through this palette by position - never the
-    # green/amber/red health colors, which already mean something specific elsewhere (risk badges,
-    # KPI tiles). The Overview tab keeps its own fixed navy.
-    $tabPalette = @('#1E40AF','#0F766E','#4338CA','#7F1D1D','#374151','#9A3412','#86198F','#3730A3')
+    # One solid color for every site tab circle - never the green/amber/red health colors, which
+    # already mean something specific elsewhere (risk badges, KPI tiles). The Overview tab keeps
+    # its own fixed navy.
+    $tabPalette = @('#374151')
 
     # Fixed decorative palette for the 5 non-status tiles on every site page (ESXi Hosts, Clusters,
     # VMs, ESXi Version, Storage Type), plus dedicated colors for the DRS/HA status tiles - all 7
