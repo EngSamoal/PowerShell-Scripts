@@ -25,7 +25,7 @@
 
 #region ======================= CONFIGURATION =======================
 
-$ScriptBuild = '2026.12.14-2'
+$ScriptBuild = '2026.12.14-3'
 
 $VmListPath          = 'C:\temp\vmlist.txt'
 $GuestCredentialPath = 'C:\temp\wincred.xml'
@@ -492,12 +492,14 @@ foreach ($vmName in $vmNames) {
         # this repo).
         $dbEngineInstances = @($status.DbEngineInstances)
 
+        # One row per VM, not per instance - multiple instances (if any) are joined into the
+        # same InstanceName/BuildNumber fields instead of producing extra rows.
         if ($dbEngineInstances.Count -eq 0) {
             $rowsForThisVm += [PSCustomObject]@{ VMName = $vmName; InstanceName = '(none)'; BuildNumber = ''; Result = 'Not Installed'; Duration = '' }
         } else {
-            foreach ($inst in $dbEngineInstances) {
-                $rowsForThisVm += [PSCustomObject]@{ VMName = $vmName; InstanceName = $inst.InstanceName; BuildNumber = $inst.BuildNumber; Result = 'Installed'; Duration = '' }
-            }
+            $instanceNamesJoined = ($dbEngineInstances | ForEach-Object { $_.InstanceName }) -join ', '
+            $buildNumbersJoined  = ($dbEngineInstances | ForEach-Object { $_.BuildNumber }) -join ', '
+            $rowsForThisVm += [PSCustomObject]@{ VMName = $vmName; InstanceName = $instanceNamesJoined; BuildNumber = $buildNumbersJoined; Result = 'Installed'; Duration = '' }
         }
 
     } catch {
