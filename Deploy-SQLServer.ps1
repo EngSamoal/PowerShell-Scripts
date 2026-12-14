@@ -25,7 +25,7 @@
 
 #region ======================= CONFIGURATION =======================
 
-$ScriptBuild = '2026.12.14-5'
+$ScriptBuild = '2026.12.14-6'
 
 $VmListPath          = 'C:\temp\vmlist.txt'
 $GuestCredentialPath = 'C:\temp\wincred.xml'
@@ -242,19 +242,24 @@ function Get-VMSqlStatus {
 # something readable like "SQL Server 2022 (16.0.1000.6) - Enterprise Evaluation Edition", similar
 # to what SELECT @@VERSION shows.
 $script:SqlProductYearByMajorVersion = @{
-    '8'    = 'SQL Server 2000'
-    '9'    = 'SQL Server 2005'
-    '10'   = 'SQL Server 2008'
-    '10.5' = 'SQL Server 2008 R2'
-    '11'   = 'SQL Server 2012'
-    '12'   = 'SQL Server 2014'
-    '13'   = 'SQL Server 2016'
-    '14'   = 'SQL Server 2017'
-    '15'   = 'SQL Server 2019'
-    '16'   = 'SQL Server 2022'
-    '17'   = 'SQL Server 2025'
+    '8'    = 'Microsoft SQL Server 2000'
+    '9'    = 'Microsoft SQL Server 2005'
+    '10'   = 'Microsoft SQL Server 2008'
+    '10.5' = 'Microsoft SQL Server 2008 R2'
+    '11'   = 'Microsoft SQL Server 2012'
+    '12'   = 'Microsoft SQL Server 2014'
+    '13'   = 'Microsoft SQL Server 2016'
+    '14'   = 'Microsoft SQL Server 2017'
+    '15'   = 'Microsoft SQL Server 2019'
+    '16'   = 'Microsoft SQL Server 2022'
+    '17'   = 'Microsoft SQL Server 2025'
 }
 
+# Deliberately does NOT include a release-level qualifier like "(RTM)" or "(CU12)" - that needs an
+# exact build-number-to-release-level lookup table that Microsoft doesn't publish in one
+# authoritative place, and guessing at it would risk showing a wrong release level. The build
+# number shown is exact and verifiable from the registry; the release level is not included rather
+# than risk being inaccurate.
 function Get-SqlVersionDisplay {
     param([string] $BuildNumber, [string] $Edition)
 
@@ -271,10 +276,11 @@ function Get-SqlVersionDisplay {
     if (-not $productName -and $parts.Count -ge 1 -and $script:SqlProductYearByMajorVersion.ContainsKey($parts[0])) {
         $productName = $script:SqlProductYearByMajorVersion[$parts[0]]
     }
-    if (-not $productName) { $productName = 'SQL Server' }
+    if (-not $productName) { $productName = 'Microsoft SQL Server' }
 
-    $display = "$productName ($BuildNumber)"
+    $display = $productName
     if ($Edition) { $display += " - $Edition" }
+    $display += " ($BuildNumber)"
     return $display
 }
 
@@ -354,8 +360,7 @@ function Build-SqlDashboardHtml {
         $badgeClass = if ($r.Result -eq 'Installed') { 'b-green' } else { 'b-grey' }
         $rows += "          <tr>`n" +
             "            <td>$(ConvertTo-HtmlSafe $r.VMName)</td>`n" +
-            "            <td>$(ConvertTo-HtmlSafe $r.InstanceName)</td>`n" +
-            "            <td>$(ConvertTo-HtmlSafe $r.SqlVersion)</td>`n" +
+            "            <td>$(ConvertTo-HtmlSafe $r.SqlServer)</td>`n" +
             "            <td><span class=`"badge $badgeClass`">$(ConvertTo-HtmlSafe $r.Result)</span></td>`n" +
             "            <td>$(ConvertTo-HtmlSafe $r.Duration)</td>`n" +
             "          </tr>`n"
@@ -409,7 +414,7 @@ $kpi  </div>
   <div class="panel">
     <h2>Per-VM Results</h2>
     <div class="filter-bar">
-      <input type="text" id="filterText" placeholder="Filter by VM or instance name...">
+      <input type="text" id="filterText" placeholder="Filter by VM or SQL Server...">
       <select id="filterResult">
         <option value="">All Results</option>
         <option value="Installed">Installed</option>
@@ -420,7 +425,7 @@ $kpi  </div>
     <div style="overflow-x:auto;">
     <table class="ex-table" id="resultsTable">
       <thead>
-        <tr><th>VM Name</th><th>Instance Name</th><th>SQL Server Version</th><th>Result</th><th>Duration</th></tr>
+        <tr><th>VM Name</th><th>SQL Server</th><th>Result</th><th>Duration</th></tr>
       </thead>
       <tbody>
 $rows      </tbody>
@@ -441,9 +446,9 @@ $rows      </tbody>
         var shown = 0;
         rows.forEach(function(row) {
           var vmName = row.cells[0].textContent.toLowerCase();
-          var instanceName = row.cells[1].textContent.toLowerCase();
-          var rowResult = row.cells[3].textContent.trim();
-          var matchesText = !text || vmName.indexOf(text) !== -1 || instanceName.indexOf(text) !== -1;
+          var sqlServer = row.cells[1].textContent.toLowerCase();
+          var rowResult = row.cells[2].textContent.trim();
+          var matchesText = !text || vmName.indexOf(text) !== -1 || sqlServer.indexOf(text) !== -1;
           var matchesResult = !result || rowResult === result;
           var visible = matchesText && matchesResult;
           row.style.display = visible ? '' : 'none';
@@ -537,18 +542,18 @@ foreach ($vmName in $vmNames) {
         # this repo).
         $dbEngineInstances = @($status.DbEngineInstances)
 
-        # One row per VM, not per instance - multiple instances (if any) are joined into the
-        # same InstanceName/SqlVersion fields instead of producing extra rows. SqlVersion is a
-        # readable "SQL Server <year> (<build>) - <edition>" string, not the bare build number -
-        # distinct (name,build,edition) combos are deduplicated before joining.
+        # One row per VM, not per instance - multiple instances (if any) are merged into a single
+        # readable SqlServer field (e.g. "Microsoft SQL Server 2022 - Enterprise Evaluation
+        # Edition (16.0.1000.6)") instead of showing the raw, less meaningful instance name
+        # (MSSQLSERVER/SQLEXPRESS/etc.) or producing extra rows. Distinct version/edition/build
+        # combos are deduplicated before joining.
         if ($dbEngineInstances.Count -eq 0) {
-            $rowsForThisVm += [PSCustomObject]@{ VMName = $vmName; InstanceName = '(none)'; SqlVersion = ''; Result = 'Not Installed'; Duration = '' }
+            $rowsForThisVm += [PSCustomObject]@{ VMName = $vmName; SqlServer = '(none)'; Result = 'Not Installed'; Duration = '' }
         } else {
-            $instanceNamesJoined = ($dbEngineInstances | ForEach-Object { $_.InstanceName }) -join ', '
-            $sqlVersionsJoined = ($dbEngineInstances |
+            $sqlServerJoined = ($dbEngineInstances |
                 ForEach-Object { Get-SqlVersionDisplay -BuildNumber $_.BuildNumber -Edition $_.Edition } |
                 Select-Object -Unique) -join ', '
-            $rowsForThisVm += [PSCustomObject]@{ VMName = $vmName; InstanceName = $instanceNamesJoined; SqlVersion = $sqlVersionsJoined; Result = 'Installed'; Duration = '' }
+            $rowsForThisVm += [PSCustomObject]@{ VMName = $vmName; SqlServer = $sqlServerJoined; Result = 'Installed'; Duration = '' }
         }
 
     } catch {
@@ -566,8 +571,7 @@ foreach ($vmName in $vmNames) {
             $row.Duration = $duration
             $results.Add($row)
             $color = if ($row.Result -eq 'Installed') { 'Green' } else { 'DarkGray' }
-            $versionText = if ($row.SqlVersion) { " - $($row.SqlVersion)" } else { '' }
-            Write-Host "  [$($row.InstanceName)]$versionText $($row.Result)" -ForegroundColor $color
+            Write-Host "  [$($row.SqlServer)] $($row.Result)" -ForegroundColor $color
         }
     }
 }
