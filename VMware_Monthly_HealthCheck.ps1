@@ -1129,7 +1129,7 @@ function Write-DashboardHtml {
     # One solid color for every site tab circle - never the green/amber/red health colors, which
     # already mean something specific elsewhere (risk badges, KPI tiles). The Overview tab keeps
     # its own fixed navy.
-    $tabPalette = @('#0EA5E9')
+    $tabPalette = @('#1E40AF')
 
     # Fixed decorative palette for the 5 non-status tiles on every site page (ESXi Hosts, Clusters,
     # VMs, ESXi Version, Storage Type), plus dedicated colors for the DRS/HA status tiles - all 7
