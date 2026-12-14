@@ -25,7 +25,7 @@
 
 #region ======================= CONFIGURATION =======================
 
-$ScriptBuild = '2026.12.14-4'
+$ScriptBuild = '2026.12.14-5'
 
 $VmListPath          = 'C:\temp\vmlist.txt'
 $GuestCredentialPath = 'C:\temp\wincred.xml'
@@ -158,9 +158,12 @@ function Invoke-GuestScriptWithRetry {
 # Pure existence check for the SQL Server Database Engine ONLY (not SSMS, ODBC drivers, or other
 # SQL-related tooling) - no service running/stopped state is read or evaluated. For each Database
 # Engine instance found (named or default, both native and WOW6432Node registry paths, for 32-bit
-# SQL on a 64-bit OS), also reads its build number informationally (Setup\PatchLevel, falling back
-# to Setup\Version) - this is reported, not compared against anything. Also reports guest admin
-# status (SID-based, not token-elevation based) for diagnostics.
+# SQL on a 64-bit OS), also reads its build number (Setup\PatchLevel, falling back to
+# Setup\Version) and Edition informationally - these are reported, not compared against anything.
+# The main script turns the raw build number into a readable "SQL Server <year> (<build>) -
+# <edition>" string (e.g. what SELECT @@VERSION shows), since the bare dotted-quad number alone
+# isn't self-explanatory. Also reports guest admin status (SID-based, not token-elevation based)
+# for diagnostics.
 $Template_SqlDetection = @'
 $result = [ordered]@{
     IsAdmin           = $false
@@ -190,7 +193,7 @@ foreach ($basePath in @(
         $seen[$instanceName] = $true
         $instanceId = $key.GetValue($instanceName)
 
-        $buildNumber = $null
+        $buildNumber = $null; $edition = $null
         foreach ($setupPath in @(
             "HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\$instanceId\Setup",
             "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Microsoft SQL Server\$instanceId\Setup"
@@ -199,11 +202,12 @@ foreach ($basePath in @(
                 $props = Get-ItemProperty -LiteralPath $setupPath -ErrorAction SilentlyContinue
                 if ($props.PSObject.Properties['PatchLevel']) { $buildNumber = $props.PatchLevel }
                 elseif ($props.PSObject.Properties['Version']) { $buildNumber = $props.Version }
+                if ($props.PSObject.Properties['Edition']) { $edition = $props.Edition }
                 break
             }
         }
 
-        $instances += [ordered]@{ InstanceName = $instanceName; BuildNumber = $buildNumber }
+        $instances += [ordered]@{ InstanceName = $instanceName; BuildNumber = $buildNumber; Edition = $edition }
     }
 }
 $result.DbEngineInstances = $instances
@@ -231,6 +235,47 @@ function Get-VMSqlStatus {
     } catch {
         [PSCustomObject]@{ Success = $false; ErrorMessage = "Could not parse guest status output: $($_.Exception.Message)"; Status = $null; RawOutput = $r.ScriptOutput }
     }
+}
+
+# Maps a SQL Server build's major version number to its marketing/product year - Microsoft's own
+# documented mapping (not a guess), used to turn a bare build number like "16.0.1000.6" into
+# something readable like "SQL Server 2022 (16.0.1000.6) - Enterprise Evaluation Edition", similar
+# to what SELECT @@VERSION shows.
+$script:SqlProductYearByMajorVersion = @{
+    '8'    = 'SQL Server 2000'
+    '9'    = 'SQL Server 2005'
+    '10'   = 'SQL Server 2008'
+    '10.5' = 'SQL Server 2008 R2'
+    '11'   = 'SQL Server 2012'
+    '12'   = 'SQL Server 2014'
+    '13'   = 'SQL Server 2016'
+    '14'   = 'SQL Server 2017'
+    '15'   = 'SQL Server 2019'
+    '16'   = 'SQL Server 2022'
+    '17'   = 'SQL Server 2025'
+}
+
+function Get-SqlVersionDisplay {
+    param([string] $BuildNumber, [string] $Edition)
+
+    if ([string]::IsNullOrWhiteSpace($BuildNumber)) { return 'Unknown' }
+
+    $parts = $BuildNumber -split '\.'
+    $productName = $null
+    if ($parts.Count -ge 2) {
+        $majorMinor = "$($parts[0]).$($parts[1])"
+        if ($script:SqlProductYearByMajorVersion.ContainsKey($majorMinor)) {
+            $productName = $script:SqlProductYearByMajorVersion[$majorMinor]
+        }
+    }
+    if (-not $productName -and $parts.Count -ge 1 -and $script:SqlProductYearByMajorVersion.ContainsKey($parts[0])) {
+        $productName = $script:SqlProductYearByMajorVersion[$parts[0]]
+    }
+    if (-not $productName) { $productName = 'SQL Server' }
+
+    $display = "$productName ($BuildNumber)"
+    if ($Edition) { $display += " - $Edition" }
+    return $display
 }
 
 #endregion ============================================================
@@ -310,7 +355,7 @@ function Build-SqlDashboardHtml {
         $rows += "          <tr>`n" +
             "            <td>$(ConvertTo-HtmlSafe $r.VMName)</td>`n" +
             "            <td>$(ConvertTo-HtmlSafe $r.InstanceName)</td>`n" +
-            "            <td>$(ConvertTo-HtmlSafe $r.BuildNumber)</td>`n" +
+            "            <td>$(ConvertTo-HtmlSafe $r.SqlVersion)</td>`n" +
             "            <td><span class=`"badge $badgeClass`">$(ConvertTo-HtmlSafe $r.Result)</span></td>`n" +
             "            <td>$(ConvertTo-HtmlSafe $r.Duration)</td>`n" +
             "          </tr>`n"
@@ -375,7 +420,7 @@ $kpi  </div>
     <div style="overflow-x:auto;">
     <table class="ex-table" id="resultsTable">
       <thead>
-        <tr><th>VM Name</th><th>Instance Name</th><th>Build Number</th><th>Result</th><th>Duration</th></tr>
+        <tr><th>VM Name</th><th>Instance Name</th><th>SQL Server Version</th><th>Result</th><th>Duration</th></tr>
       </thead>
       <tbody>
 $rows      </tbody>
@@ -493,13 +538,17 @@ foreach ($vmName in $vmNames) {
         $dbEngineInstances = @($status.DbEngineInstances)
 
         # One row per VM, not per instance - multiple instances (if any) are joined into the
-        # same InstanceName/BuildNumber fields instead of producing extra rows.
+        # same InstanceName/SqlVersion fields instead of producing extra rows. SqlVersion is a
+        # readable "SQL Server <year> (<build>) - <edition>" string, not the bare build number -
+        # distinct (name,build,edition) combos are deduplicated before joining.
         if ($dbEngineInstances.Count -eq 0) {
-            $rowsForThisVm += [PSCustomObject]@{ VMName = $vmName; InstanceName = '(none)'; BuildNumber = ''; Result = 'Not Installed'; Duration = '' }
+            $rowsForThisVm += [PSCustomObject]@{ VMName = $vmName; InstanceName = '(none)'; SqlVersion = ''; Result = 'Not Installed'; Duration = '' }
         } else {
             $instanceNamesJoined = ($dbEngineInstances | ForEach-Object { $_.InstanceName }) -join ', '
-            $buildNumbersJoined  = (($dbEngineInstances | ForEach-Object { $_.BuildNumber } | Select-Object -Unique)) -join ', '
-            $rowsForThisVm += [PSCustomObject]@{ VMName = $vmName; InstanceName = $instanceNamesJoined; BuildNumber = $buildNumbersJoined; Result = 'Installed'; Duration = '' }
+            $sqlVersionsJoined = ($dbEngineInstances |
+                ForEach-Object { Get-SqlVersionDisplay -BuildNumber $_.BuildNumber -Edition $_.Edition } |
+                Select-Object -Unique) -join ', '
+            $rowsForThisVm += [PSCustomObject]@{ VMName = $vmName; InstanceName = $instanceNamesJoined; SqlVersion = $sqlVersionsJoined; Result = 'Installed'; Duration = '' }
         }
 
     } catch {
@@ -517,8 +566,8 @@ foreach ($vmName in $vmNames) {
             $row.Duration = $duration
             $results.Add($row)
             $color = if ($row.Result -eq 'Installed') { 'Green' } else { 'DarkGray' }
-            $buildText = if ($row.BuildNumber) { " (build $($row.BuildNumber))" } else { '' }
-            Write-Host "  [$($row.InstanceName)]$buildText $($row.Result)" -ForegroundColor $color
+            $versionText = if ($row.SqlVersion) { " - $($row.SqlVersion)" } else { '' }
+            Write-Host "  [$($row.InstanceName)]$versionText $($row.Result)" -ForegroundColor $color
         }
     }
 }
