@@ -25,7 +25,7 @@
 
 #region ======================= CONFIGURATION =======================
 
-$ScriptBuild = '2026.12.14-3'
+$ScriptBuild = '2026.12.14-4'
 
 $VmListPath          = 'C:\temp\vmlist.txt'
 $GuestCredentialPath = 'C:\temp\wincred.xml'
@@ -498,7 +498,7 @@ foreach ($vmName in $vmNames) {
             $rowsForThisVm += [PSCustomObject]@{ VMName = $vmName; InstanceName = '(none)'; BuildNumber = ''; Result = 'Not Installed'; Duration = '' }
         } else {
             $instanceNamesJoined = ($dbEngineInstances | ForEach-Object { $_.InstanceName }) -join ', '
-            $buildNumbersJoined  = ($dbEngineInstances | ForEach-Object { $_.BuildNumber }) -join ', '
+            $buildNumbersJoined  = (($dbEngineInstances | ForEach-Object { $_.BuildNumber } | Select-Object -Unique)) -join ', '
             $rowsForThisVm += [PSCustomObject]@{ VMName = $vmName; InstanceName = $instanceNamesJoined; BuildNumber = $buildNumbersJoined; Result = 'Installed'; Duration = '' }
         }
 
