@@ -122,7 +122,7 @@ param(
     [switch]$Open
 )
 
-$ScriptBuild = '2026-12-15.3'
+$ScriptBuild = '2026-12-15.4'
 
 # Every date in the report uses this format (e.g. 15-Dec-2026), in English whatever the PC's language.
 $DateFormat = 'dd-MMM-yyyy'
@@ -143,7 +143,7 @@ $ColumnAliases = [ordered]@{
     SiteName       = @()   # the Site column is ignored on purpose: one report for the whole workbook
     BusinessOwner  = @('Business Owner', 'Business Owners', 'App Owner', 'Application Owner', 'Service Owner', 'Product Owner')
     TechnicalOwner = @('Technical Owner', 'Tech Owner', 'System Owner', 'Server Owner', 'Infra Owner', 'Administrator', 'Admin', 'Support Owner')
-    HostName       = @('HostName', 'Host Name', 'Host', 'Server Name', 'Server', 'Servername', 'Computer Name', 'ComputerName', 'Machine', 'Node', 'CI Name', 'Device')
+    HostName       = @('VM NAME', 'VM Name', 'VMName', 'VM', 'HostName', 'Host Name', 'Host', 'Server Name', 'Server', 'Servername', 'Computer Name', 'ComputerName', 'Machine', 'Node', 'CI Name', 'Device')
     IPAddress      = @('IP Address', 'IPAddress', 'IP', 'IP Addr', 'Address', 'Mgmt IP', 'Management IP', 'Primary IP')
     OS             = @('OS', 'Operating System', 'OS Name', 'OS Version', 'Platform', 'Image', 'OS(Provide Image)', 'OS (Provide Image)')
     Engineer       = @('Update Engineer', 'Engineer', 'Implementer', 'Implemented By', 'Patching Engineer', 'Patch Engineer', 'Performed By', 'Executed By', 'Assigned To', 'Owner Engineer', 'Resource', 'Applied By')
