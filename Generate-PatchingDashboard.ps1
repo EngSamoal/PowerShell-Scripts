@@ -11,7 +11,7 @@
     server counts, statuses, dates or any other reporting figure. Every value
     is read and calculated directly from the workbook.
 
-        * Site Name              -> read from the "Site Name" column
+        * Site column            -> ignored: one report for the whole workbook
         * Engineer / Implementer -> read from the "Update Engineer" column
         * Patching month / date  -> derived from the "Start Patching Date" column
         * Server list, OS, owners -> read row by row
@@ -122,7 +122,7 @@ param(
     [switch]$Open
 )
 
-$ScriptBuild = '2026-12-15.1'   # printed in the log + report footer so you can confirm which copy ran
+$ScriptBuild = '2026-12-15.2'   # printed in the log + report footer so you can confirm which copy ran
 $ErrorActionPreference = 'Stop'
 $script:LogFile = $null
 $script:ExitCode = 0
@@ -136,7 +136,7 @@ $script:ExitCode = 0
 # long headers such as "OS(Provide Image) || VA(Provide OVA)").
 # ======================================================================
 $ColumnAliases = [ordered]@{
-    SiteName       = @('Site Name', 'Site', 'SiteName', 'Location', 'Data Center', 'Datacenter', 'DC', 'Region', 'Customer', 'Client', 'Account', 'Project')
+    SiteName       = @()   # the Site column is ignored on purpose: one report for the whole workbook
     BusinessOwner  = @('Business Owner', 'Business Owners', 'App Owner', 'Application Owner', 'Service Owner', 'Product Owner')
     TechnicalOwner = @('Technical Owner', 'Tech Owner', 'System Owner', 'Server Owner', 'Infra Owner', 'Administrator', 'Admin', 'Support Owner')
     HostName       = @('HostName', 'Host Name', 'Host', 'Server Name', 'Server', 'Servername', 'Computer Name', 'ComputerName', 'Machine', 'Node', 'CI Name', 'Device')
@@ -794,8 +794,12 @@ function Build-DashboardHtml {
     foreach ($fam in @($Ctx.Days | ForEach-Object { $_.Blocks } | ForEach-Object { $_.Family } | Select-Object -Unique)) {
         $osOpts += "<option value=""$fam"">$fam</option>"
     }
-    $logoL = if ($Ctx.LeftLogo)  { "<div class=""logo-chip""><img src=""$($Ctx.LeftLogo)"" alt=""Logo""></div>" } else { '' }
-    $logoR = if ($Ctx.RightLogo) { "<div class=""logo-chip""><img src=""$($Ctx.RightLogo)"" alt=""Logo""></div>" } else { '' }
+    $logoBar = ''
+    if ($Ctx.LeftLogo -or $Ctx.RightLogo) {
+        $imgL = if ($Ctx.LeftLogo)  { "<img src=""$($Ctx.LeftLogo)"" alt=""Logo"">" }  else { '<span></span>' }
+        $imgR = if ($Ctx.RightLogo) { "<img src=""$($Ctx.RightLogo)"" alt=""Logo"">" } else { '<span></span>' }
+        $logoBar = "  <div class=""logo-bar"">$imgL$imgR</div>"
+    }
 
     $genStamp   = ConvertTo-HtmlSafe $Ctx.Generated
     $srcName    = ConvertTo-HtmlSafe $Ctx.SourceFile
@@ -808,12 +812,12 @@ $css = @'
        font-family:-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;line-height:1.45;}
   .wrap{max-width:1180px;margin:0 auto;padding:28px;}
   header.hero{background:linear-gradient(135deg,#0F2A43 0%,#1D4E79 100%);color:#fff;
-       border-radius:14px;padding:30px 32px;box-shadow:0 10px 30px rgba(15,42,67,.18);
-       display:flex;align-items:center;gap:26px;}
-  .hero-text{flex:1;min-width:0;}
-  .logo-chip{flex:none;background:#fff;border-radius:12px;padding:10px 16px;height:104px;
-       display:flex;align-items:center;justify-content:center;box-shadow:0 4px 14px rgba(0,0,0,.18);}
-  .logo-chip img{max-height:84px;max-width:190px;display:block;}
+       border-radius:14px;padding:34px 40px;box-shadow:0 10px 30px rgba(15,42,67,.18);}
+  .logo-bar{display:flex;align-items:center;justify-content:space-between;gap:24px;
+       background:linear-gradient(180deg,#FFFFFF 0%,#EEF2F6 100%);border:1px solid var(--line);
+       border-bottom:5px solid #6AA31F;border-radius:14px;padding:18px 34px;margin-bottom:16px;
+       box-shadow:0 6px 18px rgba(31,41,51,.06);}
+  .logo-bar img{display:block;height:150px;max-width:44%;object-fit:contain;}
   .filters{position:sticky;top:0;z-index:20;display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px 16px;
        background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px 16px;margin-top:16px;
        box-shadow:0 6px 18px rgba(31,41,51,.08);}
@@ -843,10 +847,10 @@ $css = @'
   .cr-line{font-size:18px;font-weight:600;margin:6px 0 0;color:#DCE7F2;}
   .cr-line b{color:#fff;letter-spacing:.5px;}
   .report-month{font-size:20px;font-weight:700;margin:6px 0 0;color:#fff;}
-  .day-banner{background:linear-gradient(135deg,#0F2A43 0%,#1D4E79 100%);color:#fff;border-radius:12px;
-       padding:18px 30px;margin:44px 0 6px;box-shadow:0 8px 22px rgba(15,42,67,.20);}
+  .day-banner{background:linear-gradient(135deg,#0B4F5C 0%,#13898C 100%);color:#fff;border-radius:12px;
+       padding:18px 30px;margin:44px 0 6px;box-shadow:0 8px 22px rgba(11,79,92,.22);}
   .day:first-of-type .day-banner{margin-top:22px;}
-  .day-name{font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:3px;color:#AFC6DD;}
+  .day-name{font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:3px;color:#BDE7E5;}
   .day-date{font-size:32px;font-weight:800;margin-top:2px;letter-spacing:.5px;}
   .os-band{font-size:26px;font-weight:800;letter-spacing:2px;text-transform:uppercase;color:#0F2A43;
        margin:26px 0 4px;padding-bottom:8px;border-bottom:3px solid #1D4E79;}
@@ -914,7 +918,7 @@ $css = @'
   .dq-clean{margin-top:10px;color:#1F8A4C;font-size:13px;font-weight:600;}
   @media (max-width:960px){.kpi{grid-template-columns:repeat(3,1fr);}.so-grid{grid-template-columns:1fr;}
        .report-h1{font-size:26px;}.os-row{grid-template-columns:140px 1fr 40px;}
-       header.hero{flex-wrap:wrap;}.logo-chip{height:80px;}.logo-chip img{max-height:60px;}}
+       .logo-bar img{height:90px;}}
   @media print{
      body{background:#fff;}
      .wrap{max-width:100%;padding:0;}
@@ -924,7 +928,7 @@ $css = @'
      .filters,tr.col-filter,tr.f-none{display:none!important;}
      .f-hidden{display:revert!important;}
      th.sortable:after{content:""!important;}
-     .logo-chip{box-shadow:none;}
+     .logo-bar{box-shadow:none;}
      .day-banner{-webkit-print-color-adjust:exact;print-color-adjust:exact;}
      .scroll-wrap{max-height:none;overflow:visible;}
      *{-webkit-print-color-adjust:exact;print-color-adjust:exact;}
@@ -975,9 +979,17 @@ $FilterJs = @'
     apply();
   }
 
+  // the filter bar sits right under the day header of the first visible day
+  function placeBar(day) {
+    var sec = day ? document.querySelector('section.day[data-day="' + day + '"]') : document.querySelector('section.day');
+    var ban = sec && sec.querySelector('.day-banner');
+    if (ban && ban.nextSibling !== $('filters')) ban.parentNode.insertBefore($('filters'), ban.nextSibling);
+  }
+
   function apply() {
     var words = norm($('fSearch').value).split(' ').filter(Boolean);
     var day = $('fDay').value, os = $('fOs').value, kind = $('fKind').value;
+    placeBar(day);
     all('section.day').forEach(function (s) { s.classList.toggle('f-hidden', !!day && s.getAttribute('data-day') !== day); });
     all('.summary[data-day]').forEach(function (p) {
       var d = p.getAttribute('data-day');
@@ -1019,6 +1031,7 @@ $FilterJs = @'
   ['fSearch', 'fDay', 'fOs', 'fKind'].forEach(function (id) {
     $(id).addEventListener(id === 'fSearch' ? 'input' : 'change', apply);
   });
+  placeBar('');
   $('fReset').addEventListener('click', function () {
     ['fSearch', 'fDay', 'fOs', 'fKind'].forEach(function (id) { $(id).value = ''; });
     all('tr.col-filter input').forEach(function (i) { i.value = ''; });
@@ -1041,14 +1054,11 @@ $css
 <body>
 <div class="wrap">
 
+$logoBar
   <header class="hero">
-    $logoL
-    <div class="hero-text">
     <h1 class="report-h1">$safeTitle</h1>
     <p class="engineer"><b>$safeEng</b></p>
 $crLine    <p class="report-month">$safeMon</p>
-    </div>
-    $logoR
   </header>
 
   <div class="filters" id="filters">
@@ -1193,13 +1203,13 @@ try {
     # ---- 3. report resolved columns ---------------------------
     Write-Log "---- Column mapping ----"
     foreach ($f in $ColumnAliases.Keys) {
+        if ($f -eq 'SiteName') { Write-Log ("  {0,-15} -> (Site column ignored)" -f $f); continue }
         if ($cols[$f]) { Write-Log ("  {0,-15} -> '{1}'" -f $f, $cols[$f]) }
         else           { Write-Log ("  {0,-15} -> (not found)" -f $f) 'WARN' }
     }
 
     # ---- 4. project rows & validate --------------------------
     $dq = New-Object System.Collections.Generic.List[string]
-    if (-not $cols.SiteName)  { $dq.Add("No Site column found - using $([string]$(if($SiteName){"override '$SiteName'"}else{'file name / placeholder'})).") }
     if (-not $cols.Engineer)  { $dq.Add("No Engineer / Implementer column found.") }
     if (-not $cols.StartDate -and -not $cols.CompletedDate) { $dq.Add("No patching date / completed date column found - month derived from file name / file date.") }
     if (-not $cols.OS)        { $dq.Add("No OS column found - OS breakdown will be empty.") }
@@ -1339,12 +1349,9 @@ try {
                 }
                 if ($codeHit) {
                     $disp = $codeHit
-                    $dq.Add("Site Name absent from workbook - resolved site code in file name to '$disp'.")
                 }
                 else {
-                    $fileGuess = New-Slug $baseName 'UNKNOWN SITE'
-                    $disp = if ($fileGuess -and $fileGuess -ne 'Report') { ($fileGuess -replace '-', ' ') } else { 'SITE NAME NOT SPECIFIED' }
-                    $dq.Add("Site Name absent from workbook - using '$disp' (from file name). Pass -SiteName to override.")
+                    $disp = 'SITE NAME NOT SPECIFIED'
                 }
             }
             $groups = @([pscustomobject]@{ Key = 'all'; Records = $records; DisplayName = $disp })
