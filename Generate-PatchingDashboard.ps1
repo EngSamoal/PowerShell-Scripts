@@ -122,7 +122,11 @@ param(
     [switch]$Open
 )
 
-$ScriptBuild = '2026-12-15.2'   # printed in the log + report footer so you can confirm which copy ran
+$ScriptBuild = '2026-12-15.3'
+
+# Every date in the report uses this format (e.g. 15-Dec-2026), in English whatever the PC's language.
+$DateFormat = 'dd-MMM-yyyy'
+$EnCulture  = [System.Globalization.CultureInfo]::InvariantCulture   # printed in the log + report footer so you can confirm which copy ran
 $ErrorActionPreference = 'Stop'
 $script:LogFile = $null
 $script:ExitCode = 0
@@ -565,7 +569,7 @@ function Format-OsBlock {
         # -- completed VMs : scrollable table  VM Name | Patching Date --
         $doneRows = ''
         foreach ($v in ($b.CompletedVMs | Sort-Object HostName)) {
-            $d = if ($v.Date -is [datetime]) { $v.Date.ToString('yyyy-MM-dd') } else { 'NA' }
+            $d = if ($v.Date -is [datetime]) { $v.Date.ToString($DateFormat, $EnCulture) } else { 'NA' }
             $doneRows += "            <tr><td>$([string](ConvertTo-HtmlSafe $v.HostName))</td><td>$d</td></tr>`n"
         }
         if ($doneRows) {
@@ -585,7 +589,7 @@ $doneRows          </tbody></table>
         $pendRows = ''
         foreach ($v in ($b.PendingVMs | Sort-Object HostName)) {
             $why = [string](ConvertTo-HtmlSafe $v.Justification)
-            if (-not $why -and $v.Bucket -eq 'Completed' -and $v.Date -is [datetime]) { $why = 'Not started yet - patched later, on ' + $v.Date.ToString('d MMM yyyy') }
+            if (-not $why -and $v.Bucket -eq 'Completed' -and $v.Date -is [datetime]) { $why = 'Not started yet - patched later, on ' + $v.Date.ToString($DateFormat, $EnCulture) }
             if (-not $why) { $why = 'Not started yet' }
             $pendRows += "          <tr><td>$([string](ConvertTo-HtmlSafe $v.HostName))</td><td class=""just"">$why</td></tr>`n"
         }
@@ -763,11 +767,11 @@ function Build-DashboardHtml {
     $dayNum = 0
     foreach ($day in $Ctx.Days) {
         $dayNum++
-        $dt = ConvertTo-HtmlSafe $day.DateText
+        $dt = '<span class="dt">' + (ConvertTo-HtmlSafe $day.DateText) + '</span>'
         $body += (Format-Summary $day.DaySummary ("Day $dayNum Summary &mdash; $dt  (Windows + Linux)") $day.DayNote -Day "$dayNum")
     }
     $lastDay = @($Ctx.Days)[-1]
-    $lastDt  = ConvertTo-HtmlSafe $lastDay.DateText
+    $lastDt  = '<span class="dt">' + (ConvertTo-HtmlSafe $lastDay.DateText) + '</span>'
     if ($Ctx.OverallMode) {
         $body += (Format-Summary $Ctx.MonthSummary ("Overall Summary &mdash; Day 1 to Day $dayNum (Windows + Linux)") $Ctx.MonthNote ' monthend')
     } elseif ($lastDay.CumSummary) {
@@ -817,7 +821,7 @@ $css = @'
        background:linear-gradient(180deg,#FFFFFF 0%,#EEF2F6 100%);border:1px solid var(--line);
        border-bottom:5px solid #6AA31F;border-radius:14px;padding:18px 34px;margin-bottom:16px;
        box-shadow:0 6px 18px rgba(31,41,51,.06);}
-  .logo-bar img{display:block;height:150px;max-width:44%;object-fit:contain;}
+  .logo-bar img{display:block;width:250px;height:150px;max-width:44%;object-fit:contain;}
   .filters{position:sticky;top:0;z-index:20;display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px 16px;
        background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px 16px;margin-top:16px;
        box-shadow:0 6px 18px rgba(31,41,51,.08);}
@@ -841,6 +845,7 @@ $css = @'
   .f-shown{font-weight:600;color:#1D4E79;text-transform:none;letter-spacing:0;}
   tr.f-none td{color:var(--muted);font-style:italic;text-align:center;}
   .day{display:block;}
+  .dt{text-transform:none;}
   .report-h1{font-size:34px;font-weight:800;letter-spacing:.4px;margin:0;line-height:1.15;}
   .engineer{font-size:20px;font-weight:600;margin:12px 0 0;color:#DCE7F2;}
   .engineer b{color:#fff;}
@@ -918,7 +923,7 @@ $css = @'
   .dq-clean{margin-top:10px;color:#1F8A4C;font-size:13px;font-weight:600;}
   @media (max-width:960px){.kpi{grid-template-columns:repeat(3,1fr);}.so-grid{grid-template-columns:1fr;}
        .report-h1{font-size:26px;}.os-row{grid-template-columns:140px 1fr 40px;}
-       .logo-bar img{height:90px;}}
+       .logo-bar img{width:150px;height:90px;}}
   @media print{
      body{background:#fff;}
      .wrap{max-width:100%;padding:0;}
@@ -1302,7 +1307,7 @@ try {
         elseif ($rec.Justification) { $why = $rec.Justification }
         elseif ($rec.Remarks)       { $why = $rec.Remarks }
         elseif ($rec.PlanDate -is [datetime]) {
-            $pd = $rec.PlanDate.ToString('d MMM yyyy')
+            $pd = $rec.PlanDate.ToString($DateFormat, $EnCulture)
             if ($OverallSummary) { $why = "Scheduled for $pd - not completed within the patching window" }
             else                 { $why = "Not started yet - scheduled for $pd" }
         }
@@ -1445,7 +1450,7 @@ try {
         foreach ($d in $dayList) {
             $dayIdx++
             $isFirst = ($dayIdx -eq 1)
-            if ($d -is [datetime]) { $dayName = $d.ToString('dddd'); $dateText = $d.ToString('dddd, d MMMM yyyy') }
+            if ($d -is [datetime]) { $dayName = $d.ToString('dddd', $EnCulture); $dateText = $d.ToString($DateFormat, $EnCulture) }
             else                   { $dayName = ''; $dateText = $monthDisplay }
 
             # ---- per-OS blocks for this day ----
@@ -1544,7 +1549,7 @@ try {
             MonthSummary    = $monthSummary
             MonthNote       = ("$famSummary &nbsp;|&nbsp; {0} patching day(s) &nbsp;|&nbsp; {1} in-scope VMs, {2} excluded as per management (fixed in every calculation)." -f $days.Count, $meInScope, $excludedCount)
             DataQuality     = @($dq | Select-Object -Unique)
-            Generated       = (Get-Date).ToString('yyyy-MM-dd HH:mm')
+            Generated       = (Get-Date).ToString("$DateFormat HH:mm", $EnCulture)
             SourceFile      = [System.IO.Path]::GetFileName($InputExcel)
             Worksheet       = $chosenSheet
         }
