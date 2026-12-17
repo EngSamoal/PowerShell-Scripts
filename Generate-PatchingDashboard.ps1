@@ -108,6 +108,9 @@ param(
     [string]$EngineerName,    # optional override only
     [string]$PatchingMonth,   # optional override only  (e.g. "September 2026")
     [string]$CRNumber,        # optional: change request number shown under the title
+    [string]$CRDescription,   # optional: short description shown next to CRNumber
+    [string]$CR2Number,       # optional: second change request worked on in the same activity
+    [string]$CR2Description,  # optional: short description shown next to CR2Number
 
     [ValidateRange(0, 100)]
     [double]$ComplianceThreshold = 95.0,
@@ -122,7 +125,7 @@ param(
     [switch]$Open
 )
 
-$ScriptBuild = '2026-12-15.4'
+$ScriptBuild = '2026-12-17.1'
 
 # Every date in the report uses this format (e.g. 15-Dec-2026), in English whatever the PC's language.
 $DateFormat = 'dd-MMM-yyyy'
@@ -742,7 +745,12 @@ function Build-DashboardHtml {
     $safeTitle = ConvertTo-HtmlSafe $Ctx.Title
     $safeEng   = ConvertTo-HtmlSafe $Ctx.EngineerDisplay
     $safeMon   = ConvertTo-HtmlSafe $Ctx.MonthDisplay
-    $crLine    = if ($Ctx.CRNumber) { "    <p class=""cr-line"">CR: <b>$(ConvertTo-HtmlSafe $Ctx.CRNumber)</b></p>`n" } else { '' }
+    $crLine = ''
+    foreach ($cr in @(@($Ctx.CRNumber, $Ctx.CRDescription), @($Ctx.CR2Number, $Ctx.CR2Description))) {
+        if (-not $cr[0]) { continue }
+        $desc = if ($cr[1]) { " <span class=""cr-desc"">&ndash; $(ConvertTo-HtmlSafe $cr[1])</span>" } else { '' }
+        $crLine += "    <p class=""cr-line"">CR: <b>$(ConvertTo-HtmlSafe $cr[0])</b>$desc</p>`n"
+    }
 
     $body = ''
     $dayNum = 0
@@ -851,6 +859,7 @@ $css = @'
   .engineer b{color:#fff;}
   .cr-line{font-size:18px;font-weight:600;margin:6px 0 0;color:#DCE7F2;}
   .cr-line b{color:#fff;letter-spacing:.5px;}
+  .cr-desc{font-weight:500;color:#DCE7F2;}
   .report-month{font-size:20px;font-weight:700;margin:6px 0 0;color:#fff;}
   .day-banner{background:linear-gradient(135deg,#0B4F5C 0%,#13898C 100%);color:#fff;border-radius:12px;
        padding:18px 30px;margin:44px 0 6px;box-shadow:0 8px 22px rgba(11,79,92,.22);}
@@ -1539,6 +1548,9 @@ try {
             EngineerDisplay = $(if ($EngineerName) { $EngineerName } else { $ImplementedBy })
             MonthDisplay    = $monthDisplay
             CRNumber        = $CRNumber
+            CRDescription   = $CRDescription
+            CR2Number       = $CR2Number
+            CR2Description  = $CR2Description
             Build           = $ScriptBuild
             GrandTotal      = $grandTotal
             Threshold       = $ComplianceThreshold
