@@ -4,7 +4,7 @@
 #   Test-Cs                               read-only check of all servers, saves a CSV
 #   Set-Cs  <VM name>                     fixes one server (saves the old values first)
 #   Undo-Cs <VM name>                     puts the old values back
-# Never changed by Set-Cs (Status = DECISION): CID 2196, 2200, 30461
+# Never changed by Set-Cs (Status = DECISION): CID 2196, 2200 (can lock out local admin logon)
 $ListFile = 'C:\temp\vmlist.txt'
 $CredFile = 'C:\temp\wincred.xml'
 $Work     = 'C:\temp\CSHardening'
@@ -54,7 +54,7 @@ $list = @"
 30459;5 Defender updates;Monthly engine updates channel (Broad);REG;;EngineRing;DWord;5;Not set
 30460;5 Defender updates;Monthly platform updates channel (Broad);REG;;PlatformRing;DWord;5;Not set
 4501;6 Audit;Audit Policy Change;AUD;{0CCE922F-69AE-11D9-BED3-505054503030};;;3;Success only (APP03 only)
-30461;7 Network Protection;Allow Network Protection on Windows Server;HOLD;Windows Defender Exploit Guard\Network Protection;AllowNetworkProtectionOnWinServer;DWord;0;Not set
+30461;7 Network Protection;Allow Network Protection on Windows Server;REG;Windows Defender Exploit Guard\Network Protection;AllowNetworkProtectionOnWinServer;DWord;0;Not set
 "@ -split "`r?`n" | Where-Object { $_ } | ForEach-Object {
   $p = $_ -split ';'
   [pscustomobject]@{ Cid=$p[0]; Cat=$p[1]; Name=$p[2]; Kind=$p[3]; Key=$p[4]; Val=$p[5]; Type=$p[6]; Want=$p[7]; Rep=$p[8] }
