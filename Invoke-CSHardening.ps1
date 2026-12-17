@@ -68,12 +68,21 @@ function Get-Rights {
   Remove-Item $f; $h
 }
 function Set-Rights($map) {
-  $f = "$dir\set.inf"; $db = "$env:windir\security\database\secedit.sdb"  # system database, so a policy refresh keeps the change
+  $f = "$dir\set.inf"; $log = "$dir\secedit.log"
   $l = @('[Unicode]','Unicode=yes','[Version]','signature="$CHICAGO$"','Revision=1','[Privilege Rights]')
   foreach ($k in $map.Keys) { $l += "$k = " + (($map[$k] -split ',' | Where-Object { $_ } | ForEach-Object { if ($_ -like 'S-1-*') { "*$_" } else { $_ } }) -join ',') }
   $l | Set-Content $f -Encoding Unicode
-  secedit /configure /db $db /cfg $f /areas USER_RIGHTS /quiet | Out-Null
-  $rc = $LASTEXITCODE; Remove-Item $f,"$dir\set.*" -Force -ErrorAction SilentlyContinue
+  # 1st choice: the system database, so a policy refresh (gpupdate) keeps the change
+  $sys = "$env:windir\security\database\secedit.sdb"
+  secedit /configure /db $sys /cfg $f /areas USER_RIGHTS /log $log /quiet | Out-Null; $rc = $LASTEXITCODE
+  if ($rc -ne 0) {
+    $why = if (Test-Path $log) { ((Get-Content $log | Where-Object { $_ -match 'error|fail|denied|cannot' } | Select-Object -Last 3) -join ' / ') } else { '' }
+    "INFO|System security database refused the change (code $rc): $why"
+    # 2nd choice: separate database (applies now, but a policy refresh may put the old rights back)
+    secedit /configure /db "$dir\set.sdb" /cfg $f /areas USER_RIGHTS /quiet | Out-Null; $rc = $LASTEXITCODE
+    if ($rc -eq 0) { 'INFO|User rights applied with a separate database. Check again after gpupdate /force.' }
+  }
+  Remove-Item $f,"$dir\set.*" -Force -ErrorAction SilentlyContinue
   if ($rc -ne 0) { throw "secedit configure failed, code $rc" }
 }
 function Get-RegPath($i) { if ($i.Key) { "$root\$($i.Key)" } else { $root } }
