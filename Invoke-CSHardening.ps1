@@ -68,7 +68,7 @@ function Get-Rights {
   Remove-Item $f; $h
 }
 function Set-Rights($map) {
-  $f = "$dir\set.inf"; $db = "$dir\set.sdb"
+  $f = "$dir\set.inf"; $db = "$env:windir\security\database\secedit.sdb"  # system database, so a policy refresh keeps the change
   $l = @('[Unicode]','Unicode=yes','[Version]','signature="$CHICAGO$"','Revision=1','[Privilege Rights]')
   foreach ($k in $map.Keys) { $l += "$k = " + (($map[$k] -split ',' | Where-Object { $_ } | ForEach-Object { if ($_ -like 'S-1-*') { "*$_" } else { $_ } }) -join ',') }
   $l | Set-Content $f -Encoding Unicode
