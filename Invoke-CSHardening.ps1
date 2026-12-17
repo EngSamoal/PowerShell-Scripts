@@ -172,9 +172,13 @@ function Invoke-Cs([string]$Name, [string]$Mode) {
   }
   Write-Host ("OK: {0}   TO FIX: {1}   DECISION: {2}" -f @($rows | Where-Object Status -eq 'OK').Count, @($rows | Where-Object Status -eq 'TO FIX').Count, @($rows | Where-Object Status -eq 'DECISION').Count)
   # one CSV for all servers: this server's rows are replaced, other servers are kept
-  $old = @(); if (Test-Path $AllCsv) { $old = @(Import-Csv $AllCsv | Where-Object Server -ne $Name) }
-  @($old) + $rows | Sort-Object Server, { [int]$_.CID } | Export-Csv $AllCsv -NoTypeInformation
-  Write-Host "Saved: $AllCsv"
+  $old = @(); if (Test-Path $AllCsv) { try { $old = @(Import-Csv $AllCsv -ErrorAction Stop | Where-Object Server -ne $Name) } catch { } }
+  $all = @($old) + $rows | Sort-Object Server, { [int]$_.CID }
+  try { $all | Export-Csv $AllCsv -NoTypeInformation -ErrorAction Stop; Write-Host "Saved: $AllCsv" }
+  catch {
+    $alt = "$Work\CS_AllServers_$(Get-Date -f yyyyMMdd_HHmmss).csv"; $all | Export-Csv $alt -NoTypeInformation
+    Write-Host "CS_AllServers.csv is open in Excel, so it could not be updated. Close Excel and run again. This run saved to: $alt" -ForegroundColor Yellow
+  }
 }
 $AllCsv = "$Work\CS_AllServers.csv"
 function Cut([string]$s, [int]$n) { if ($s.Length -le $n) { $s } else { $s.Substring(0, $n - 2) + '..' } }
