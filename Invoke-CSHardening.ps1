@@ -1,7 +1,7 @@
 # Windows Server 2025 security hardening (Qualys Policy Compliance): check, fix, undo
 # Uses: your current vCenter connection, C:\temp\vmlist.txt (VM names), C:\temp\wincred.xml (Windows login).
 #   . C:\temp\Invoke-CSHardening.ps1      loads the commands, changes nothing
-#   Test-Cs                               read-only check of all servers, saves a CSV
+#   Test-Cs                               read-only check of all servers; results in one CSV: C:\temp\CSHardening\CS_AllServers.csv
 #   Set-Cs  <VM name>                     fixes one server (saves the old values first)
 #   Undo-Cs <VM name>                     puts the old values back
 # Never changed by Set-Cs (Status = DECISION): CID 2196, 2200 (can lock out local admin logon)
@@ -161,16 +161,30 @@ function Invoke-Cs([string]$Name, [string]$Mode) {
   $run = "& ([scriptblock]::Create((Get-Content 'C:\temp\CSHardening\cs-worker.txt' -Raw))) '$Mode'"
   $out = "$((Invoke-VMScript -VM $vm -GuestCredential $cred -ScriptType Powershell -ScriptText $run -ErrorAction Stop).ScriptOutput)" -split "`r?`n"
   if ($out -notcontains 'CS-DONE') { throw "did not finish. Output: $($out -join ' ')" }
-  "`n===== $Name ($Mode) ====="
-  $out | Where-Object { $_ -like 'INFO|*' } | ForEach-Object { $_.Substring(5) }
-  $rows = @($out | Where-Object { $_ -like 'ROW|*' } | ForEach-Object { $p = $_ -split '\|'; [pscustomobject]@{ Server=$Name; CID=$p[1]; Category=$p[2]; Setting=$p[3]; Reported=$p[4]; Current=$p[5]; Expected=$p[6]; Status=$p[7] } })
-  $csv = "$Work\CS_$($Name)_$($Mode)_$(Get-Date -f yyyyMMdd_HHmmss).csv"
-  $rows | Export-Csv $csv -NoTypeInformation
-  ($rows | Format-Table CID, Category, Setting, Current, Expected, Status -AutoSize | Out-String -Width 220).TrimEnd()
-  "OK: $(@($rows | Where-Object Status -eq 'OK').Count)   TO FIX: $(@($rows | Where-Object Status -eq 'TO FIX').Count)   DECISION: $(@($rows | Where-Object Status -eq 'DECISION').Count)"
-  "Saved: $csv"
+  $when = Get-Date -f 'yyyy-MM-dd HH:mm'
+  Write-Host "`n===== $Name ($Mode) =====" -ForegroundColor Cyan
+  $out | Where-Object { $_ -like 'INFO|*' } | ForEach-Object { Write-Host $_.Substring(5) }
+  $rows = @($out | Where-Object { $_ -like 'ROW|*' } | ForEach-Object { $p = $_ -split '\|'; [pscustomobject]@{ Server=$Name; CID=$p[1]; Category=$p[2]; Setting=$p[3]; Reported=$p[4]; Current=$p[5]; Expected=$p[6]; Status=$p[7]; Checked=$when } })
+  Write-Host ('{0,-6} {1,-9} {2,-34} {3,-28} {4}' -f 'CID','STATUS','SETTING','CURRENT','EXPECTED')
+  foreach ($r in $rows) {
+    $c = switch ($r.Status) { 'OK' { 'Green' } 'TO FIX' { 'Red' } default { 'Yellow' } }
+    Write-Host ('{0,-6} {1,-9} {2,-34} {3,-28} {4}' -f $r.CID, $r.Status, (Cut $r.Setting 34), (Cut $r.Current 28), (Cut $r.Expected 28)) -ForegroundColor $c
+  }
+  Write-Host ("OK: {0}   TO FIX: {1}   DECISION: {2}" -f @($rows | Where-Object Status -eq 'OK').Count, @($rows | Where-Object Status -eq 'TO FIX').Count, @($rows | Where-Object Status -eq 'DECISION').Count)
+  # one CSV for all servers: this server's rows are replaced, other servers are kept
+  $old = @(); if (Test-Path $AllCsv) { $old = @(Import-Csv $AllCsv | Where-Object Server -ne $Name) }
+  @($old) + $rows | Sort-Object Server, { [int]$_.CID } | Export-Csv $AllCsv -NoTypeInformation
+  Write-Host "Saved: $AllCsv"
 }
-function Test-Cs([string[]]$Name = $AllVMs) { foreach ($n in $Name) { try { Invoke-Cs $n 'Check' } catch { "`n===== $n =====`nFAILED: $($_.Exception.Message)" } } }
+$AllCsv = "$Work\CS_AllServers.csv"
+function Cut([string]$s, [int]$n) { if ($s.Length -le $n) { $s } else { $s.Substring(0, $n - 2) + '..' } }
+function Test-Cs([string[]]$Name = $AllVMs) {
+  foreach ($n in $Name) { try { Invoke-Cs $n 'Check' } catch { Write-Host "`n===== $n =====`nFAILED: $($_.Exception.Message)" -ForegroundColor Red } }
+  if (Test-Path $AllCsv) {
+    Write-Host "`n===== ALL SERVERS =====" -ForegroundColor Cyan
+    Import-Csv $AllCsv | Group-Object Server | ForEach-Object { Write-Host ('{0,-16} OK: {1,-4} TO FIX: {2,-4} DECISION: {3,-4} checked {4}' -f $_.Name, @($_.Group | Where-Object Status -eq 'OK').Count, @($_.Group | Where-Object Status -eq 'TO FIX').Count, @($_.Group | Where-Object Status -eq 'DECISION').Count, $_.Group[0].Checked) }
+  }
+}
 function Set-Cs([Parameter(Mandatory)][string]$Name)  { Invoke-Cs $Name 'Set' }
 function Undo-Cs([Parameter(Mandatory)][string]$Name) { Invoke-Cs $Name 'Undo' }
 "Hardening commands loaded. Nothing has been changed."
