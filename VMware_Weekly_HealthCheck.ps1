@@ -1490,6 +1490,26 @@ document.addEventListener('DOMContentLoaded', function() {
     Write-Host "Dashboard written: $dashboardPath" -ForegroundColor Cyan
 }
 
+# Styles a worksheet's header row (bold, white text, dark navy fill) after Export-Excel has
+# already written it - done this way with raw EPPlus properties, not Export-Excel's own
+# -HeaderBackgroundColor/-HeaderFontColor, because those two parameters don't actually exist on
+# this module's Export-Excel (confirmed failing in testing: "A parameter cannot be found that
+# matches parameter name 'HeaderBackgroundColor'"). Finds the header row by searching for it
+# instead of assuming a fixed row number, since -Title pushes it down by a row or two.
+function Set-IssuesHeaderStyle {
+    param([Parameter(Mandatory)]$Worksheet, [Parameter(Mandatory)][int]$ColumnCount)
+    $headerRow = 1
+    for ($r = 1; $r -le 5; $r++) { if ($Worksheet.Cells[$r,1].Value -eq 'Site') { $headerRow = $r; break } }
+    for ($c = 1; $c -le $ColumnCount; $c++) {
+        $cell = $Worksheet.Cells[$headerRow, $c]
+        $cell.Style.Font.Bold = $true
+        $cell.Style.Font.Color.SetColor([System.Drawing.Color]::White)
+        $cell.Style.Fill.PatternType = [OfficeOpenXml.Style.ExcelFillStyle]::Solid
+        $cell.Style.Fill.BackgroundColor.SetColor([System.Drawing.Color]::FromArgb(0x14,0x26,0x3F))
+    }
+    return $headerRow
+}
+
 # Writes the Issues workbook (.xlsx) - every Warning/Critical finding across all sites in one
 # tracked remediation list (Summary sheet + itemized Issues sheet). Installs the ImportExcel
 # module itself the first time it's missing.
@@ -1568,11 +1588,13 @@ function Export-IssuesWorkbook {
         New-ConditionalText -ConditionalType GreaterThan -Text 0 -Range 'C:C' -BackgroundColor '#0F766E' -ConditionalTextColor White
         New-ConditionalText -ConditionalType Equal        -Text 0 -Range 'C:C' -BackgroundColor '#1B5E20' -ConditionalTextColor White
     )
-    $summaryRows | Export-Excel -Path $excelPath -WorksheetName 'Summary' `
+    $sumPkg = $summaryRows | Export-Excel -Path $excelPath -WorksheetName 'Summary' `
         -Title "VMware Health Check - Issues Summary by Site  |  Generated: $RunDateDisplay  |  $PeriodText" `
         -TitleBold -TitleSize 13 -TitleBackgroundColor '#1E3A5F' -TitleFillPattern Solid `
-        -HeaderBackgroundColor '#14263F' -HeaderFontColor White -BoldTopRow `
-        -ConditionalText $sumCond -AutoSize | Out-Null
+        -BoldTopRow -ConditionalText $sumCond -AutoSize -PassThru
+    $sumWs = $sumPkg.Workbook.Worksheets['Summary']
+    Set-IssuesHeaderStyle -Worksheet $sumWs -ColumnCount 4 | Out-Null
+    Close-ExcelPackage $sumPkg
 
     # ---- Issues sheet (full itemized list, one row per open finding) -----------------------------
     $condFormats = @(
@@ -1585,16 +1607,10 @@ function Export-IssuesWorkbook {
     $pkg = $rows | Export-Excel -Path $excelPath -WorksheetName 'Issues' `
         -Title "VMware Health Check - Issues Requiring Action  |  Generated: $RunDateDisplay  |  $PeriodText" `
         -TitleBold -TitleSize 13 -TitleBackgroundColor '#1E3A5F' -TitleFillPattern Solid `
-        -HeaderBackgroundColor '#14263F' -HeaderFontColor White -BoldTopRow `
-        -AutoFilter -ConditionalText $condFormats -PassThru
+        -BoldTopRow -AutoFilter -ConditionalText $condFormats -PassThru
 
     $ws = $pkg.Workbook.Worksheets['Issues']
-
-    # Find the actual header row (the -Title banner pushes it down a row or two) by searching for
-    # it rather than assuming a fixed row number, so this doesn't silently misalign on a different
-    # ImportExcel version.
-    $headerRow = 1
-    for ($r = 1; $r -le 5; $r++) { if ($ws.Cells[$r,1].Value -eq 'Site') { $headerRow = $r; break } }
+    $headerRow = Set-IssuesHeaderStyle -Worksheet $ws -ColumnCount 10
     $lastRow = $headerRow + $rows.Count
 
     $widths = @(16,11,13,24,26,34,46,15,13,14)
