@@ -1771,21 +1771,23 @@ document.addEventListener('DOMContentLoaded', function() {
 }
 
 # Styles a worksheet's header row (bold, white text, dark navy fill) after Export-Excel has
-# already written it - done this way with raw EPPlus properties, not Export-Excel's own
-# -HeaderBackgroundColor/-HeaderFontColor, because those two parameters don't actually exist on
-# this module's Export-Excel (confirmed failing in testing: "A parameter cannot be found that
-# matches parameter name 'HeaderBackgroundColor'"). Finds the header row by searching for it
-# instead of assuming a fixed row number, since -Title pushes it down by a row or two.
+# already written it, via ImportExcel's own Set-ExcelRange cmdlet rather than raw EPPlus
+# Color.SetColor() calls - those failed in testing ("Cannot find an overload for 'SetColor' and
+# the argument count: '1'") because the exact Color API differs across EPPlus versions bundled
+# with different ImportExcel releases; Set-ExcelRange is maintained as part of the same module,
+# so it stays version-compatible. Wrapped in try/catch so a styling quirk on some future
+# ImportExcel version can never stop the workbook itself from being written - worst case the
+# header just isn't colored. Finds the header row by searching for it instead of assuming a
+# fixed row number, since -Title pushes it down by a row or two.
 function Set-IssuesHeaderStyle {
     param([Parameter(Mandatory)]$Worksheet, [Parameter(Mandatory)][int]$ColumnCount)
     $headerRow = 1
     for ($r = 1; $r -le 5; $r++) { if ($Worksheet.Cells[$r,1].Value -eq 'Site') { $headerRow = $r; break } }
-    for ($c = 1; $c -le $ColumnCount; $c++) {
-        $cell = $Worksheet.Cells[$headerRow, $c]
-        $cell.Style.Font.Bold = $true
-        $cell.Style.Font.Color.SetColor([System.Drawing.Color]::White)
-        $cell.Style.Fill.PatternType = [OfficeOpenXml.Style.ExcelFillStyle]::Solid
-        $cell.Style.Fill.BackgroundColor.SetColor([System.Drawing.Color]::FromArgb(0x14,0x26,0x3F))
+    try {
+        $lastColLetter = [string][char](64 + $ColumnCount)
+        Set-ExcelRange -Worksheet $Worksheet -Range "A${headerRow}:${lastColLetter}${headerRow}" -BackgroundColor '#14263F' -FontColor White -Bold
+    } catch {
+        Write-Warning "Could not color the header row (cosmetic only, workbook still written): $($_.Exception.Message)"
     }
     return $headerRow
 }
@@ -1894,18 +1896,26 @@ function Export-IssuesWorkbook {
     $lastRow = $headerRow + $rows.Count
 
     $widths = @(16,11,13,24,26,34,46,15,13,14)
-    for ($c = 1; $c -le $widths.Count; $c++) { $ws.Column($c).Width = $widths[$c - 1] }
-    for ($r = $headerRow + 1; $r -le $lastRow; $r++) {
-        $ws.Cells[$r,6].Style.WrapText = $true
-        $ws.Cells[$r,7].Style.WrapText = $true
-    }
-    $ws.View.FreezePanes($headerRow + 1, 1)
+    try { for ($c = 1; $c -le $widths.Count; $c++) { $ws.Column($c).Width = $widths[$c - 1] } }
+    catch { Write-Warning "Could not set column widths (cosmetic only): $($_.Exception.Message)" }
+
+    try {
+        for ($r = $headerRow + 1; $r -le $lastRow; $r++) {
+            $ws.Cells[$r,6].Style.WrapText = $true
+            $ws.Cells[$r,7].Style.WrapText = $true
+        }
+    } catch { Write-Warning "Could not enable word-wrap (cosmetic only): $($_.Exception.Message)" }
+
+    try { $ws.View.FreezePanes($headerRow + 1, 1) }
+    catch { Write-Warning "Could not freeze the header row (cosmetic only): $($_.Exception.Message)" }
 
     if ($hasIssues) {
+      try {
         $dv = $ws.DataValidations.AddListValidation("I$($headerRow + 1):I$lastRow")
         $dv.Formula.Values.Add('Open')
         $dv.Formula.Values.Add('In Progress')
         $dv.Formula.Values.Add('Resolved')
+      } catch { Write-Warning "Could not add the Status dropdown (cosmetic only): $($_.Exception.Message)" }
     }
 
     Close-ExcelPackage $pkg
