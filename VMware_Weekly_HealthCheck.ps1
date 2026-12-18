@@ -1495,11 +1495,16 @@ document.addEventListener('DOMContentLoaded', function() {
 # fails on this installed EPPlus build ("Cannot find an overload for 'SetColor' and the argument
 # count: '1'"), meaning whichever EPPlus version a given machine has doesn't necessarily expose
 # that exact overload. Rather than guessing a single replacement signature, this tries several
-# known-possible overloads in turn and keeps the first one that doesn't throw, so it adapts to
-# whatever this EPPlus build actually has. Returns $true if any attempt worked, $false if none did
-# (callers treat that as "coloring skipped" rather than a failure - never blocks the workbook).
+# known-possible overloads in turn - but NOT applying an overload is not the same as it applying
+# the WRONG color without erroring (e.g. a string overload silently resolving to a theme/indexed
+# color instead of the literal RGB value, as happened in testing - no exception, wrong color).
+# So after each attempt, the actually-applied color is read back via .Rgb and compared against
+# what was asked for; only a verified match is accepted, otherwise the next overload is tried.
+# Returns $true only once a verified match is found, $false if none match (callers treat that as
+# "coloring skipped" rather than a failure - never blocks the workbook).
 function Set-ExcelColorByte {
     param([Parameter(Mandatory)]$ColorObj, [Parameter(Mandatory)][string]$Hex)
+    $Hex = $Hex.ToUpper()
     $r = [System.Convert]::ToByte($Hex.Substring(0,2), 16)
     $g = [System.Convert]::ToByte($Hex.Substring(2,2), 16)
     $b = [System.Convert]::ToByte($Hex.Substring(4,2), 16)
@@ -1511,9 +1516,26 @@ function Set-ExcelColorByte {
         { $ColorObj.SetColor([System.Drawing.ColorTranslator]::FromHtml("#$Hex")) }
     )
     foreach ($attempt in $attempts) {
-        try { & $attempt; return $true } catch { }
+        try {
+            & $attempt
+            if ($ColorObj.Rgb -and $ColorObj.Rgb.ToUpper().EndsWith($Hex)) { return $true }
+        } catch { }
     }
     return $false
+}
+
+# Draws a thin black border around every cell in a range (header through last data row, all
+# columns) - plain property assignments, not a method-overload call, so unlike color-setting this
+# doesn't need the fallback-attempt treatment above.
+function Set-FullBorder {
+    param([Parameter(Mandatory)]$Worksheet, [Parameter(Mandatory)][int]$FirstRow, [Parameter(Mandatory)][int]$LastRow, [Parameter(Mandatory)][int]$ColumnCount)
+    try {
+        $range = $Worksheet.Cells[$FirstRow, 1, $LastRow, $ColumnCount]
+        $range.Style.Border.Top.Style    = [OfficeOpenXml.Style.ExcelBorderStyle]::Thin
+        $range.Style.Border.Bottom.Style = [OfficeOpenXml.Style.ExcelBorderStyle]::Thin
+        $range.Style.Border.Left.Style   = [OfficeOpenXml.Style.ExcelBorderStyle]::Thin
+        $range.Style.Border.Right.Style  = [OfficeOpenXml.Style.ExcelBorderStyle]::Thin
+    } catch { Write-Warning "Could not add cell borders (cosmetic only): $($_.Exception.Message)" }
 }
 
 # Colors the title row (row 1) that Export-Excel's own -Title wrote as plain text (no
@@ -1685,7 +1707,9 @@ function Export-IssuesWorkbook {
     $sumWs = $sumPkg.Workbook.Worksheets['Summary']
     Set-TitleRowColor -Worksheet $sumWs -ColumnCount 4
     $sumHeaderRow = Set-IssuesHeaderStyle -Worksheet $sumWs -ColumnCount 4
-    Set-SummaryDataColors -Worksheet $sumWs -HeaderRow $sumHeaderRow -LastRow ($sumHeaderRow + $summaryRows.Count)
+    $sumLastRow = $sumHeaderRow + $summaryRows.Count
+    Set-SummaryDataColors -Worksheet $sumWs -HeaderRow $sumHeaderRow -LastRow $sumLastRow
+    Set-FullBorder -Worksheet $sumWs -FirstRow $sumHeaderRow -LastRow $sumLastRow -ColumnCount 4
     Close-ExcelPackage $sumPkg
 
     # ---- Issues sheet (full itemized list, one row per open finding) -----------------------------
@@ -1721,6 +1745,8 @@ function Export-IssuesWorkbook {
         $dv.Formula.Values.Add('Resolved')
       } catch { Write-Warning "Could not add the Status dropdown (cosmetic only): $($_.Exception.Message)" }
     }
+
+    Set-FullBorder -Worksheet $ws -FirstRow $headerRow -LastRow $lastRow -ColumnCount 10
 
     Close-ExcelPackage $pkg
     Write-Host "Issues workbook written: $excelPath" -ForegroundColor Cyan
