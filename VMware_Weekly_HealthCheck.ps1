@@ -1730,7 +1730,7 @@ function Export-IssuesWorkbook {
         'Total Open Issues' = ($summaryRows | Measure-Object -Property 'Total Open Issues' -Sum).Sum
     }
 
-    $sumPkg = $summaryRows | Export-Excel -Path $excelPath -WorksheetName 'Summary' -StartRow 3 -BoldTopRow -AutoSize -PassThru
+    $sumPkg = $summaryRows | Export-Excel -Path $excelPath -WorksheetName 'Summary' -StartRow 3 -TableStyle None -BoldTopRow -AutoSize -PassThru
     $sumWs = $sumPkg.Workbook.Worksheets['Summary']
     Set-TitleBanner -Worksheet $sumWs -ColumnCount 4 -Title 'VMware Health Check - Issues Summary by Site' -Subtitle "Generated: $RunDateDisplay  |  $PeriodText"
     $sumHeaderRow = Set-IssuesHeaderStyle -Worksheet $sumWs -ColumnCount 4
@@ -1741,7 +1741,7 @@ function Export-IssuesWorkbook {
     Close-ExcelPackage $sumPkg
 
     # ---- Issues sheet (full itemized list, one row per open finding) -----------------------------
-    $pkg = $rows | Export-Excel -Path $excelPath -WorksheetName 'Issues' -StartRow 3 -BoldTopRow -AutoFilter -PassThru
+    $pkg = $rows | Export-Excel -Path $excelPath -WorksheetName 'Issues' -StartRow 3 -TableStyle None -BoldTopRow -AutoFilter -PassThru
 
     $ws = $pkg.Workbook.Worksheets['Issues']
     Set-TitleBanner -Worksheet $ws -ColumnCount 10 -Title 'VMware Health Check - Issues Requiring Action' -Subtitle "Generated: $RunDateDisplay  |  $PeriodText"
