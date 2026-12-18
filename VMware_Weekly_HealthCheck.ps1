@@ -1524,8 +1524,8 @@ function Set-TitleRowColor {
         for ($c = 1; $c -le $ColumnCount; $c++) {
             $cell = $Worksheet.Cells[1, $c]
             $cell.Style.Fill.PatternType = [OfficeOpenXml.Style.ExcelFillStyle]::Solid
-            Set-ExcelColorByte -ColorObj $cell.Style.Fill.BackgroundColor -Hex '1E3A5F'
-            Set-ExcelColorByte -ColorObj $cell.Style.Font.Color -Hex 'FFFFFF'
+            Set-ExcelColorByte -ColorObj $cell.Style.Fill.BackgroundColor -Hex '1E3A5F' | Out-Null
+            Set-ExcelColorByte -ColorObj $cell.Style.Font.Color -Hex 'FFFFFF' | Out-Null
         }
     } catch { Write-Warning "Could not color the title row (cosmetic only): $($_.Exception.Message)" }
 }
@@ -1542,8 +1542,8 @@ function Set-IssuesHeaderStyle {
             $cell = $Worksheet.Cells[$headerRow, $c]
             $cell.Style.Font.Bold = $true
             $cell.Style.Fill.PatternType = [OfficeOpenXml.Style.ExcelFillStyle]::Solid
-            Set-ExcelColorByte -ColorObj $cell.Style.Fill.BackgroundColor -Hex '14263F'
-            Set-ExcelColorByte -ColorObj $cell.Style.Font.Color -Hex 'FFFFFF'
+            Set-ExcelColorByte -ColorObj $cell.Style.Fill.BackgroundColor -Hex '14263F' | Out-Null
+            Set-ExcelColorByte -ColorObj $cell.Style.Font.Color -Hex 'FFFFFF' | Out-Null
         }
     } catch {
         Write-Warning "Could not color the header row (cosmetic only, workbook still written): $($_.Exception.Message)"
@@ -1566,16 +1566,16 @@ function Set-IssuesDataColors {
             if ($sevHex) {
                 $sevCell.Style.Font.Bold = $true
                 $sevCell.Style.Fill.PatternType = [OfficeOpenXml.Style.ExcelFillStyle]::Solid
-                Set-ExcelColorByte -ColorObj $sevCell.Style.Fill.BackgroundColor -Hex $sevHex
-                Set-ExcelColorByte -ColorObj $sevCell.Style.Font.Color -Hex 'FFFFFF'
+                Set-ExcelColorByte -ColorObj $sevCell.Style.Fill.BackgroundColor -Hex $sevHex | Out-Null
+                Set-ExcelColorByte -ColorObj $sevCell.Style.Font.Color -Hex 'FFFFFF' | Out-Null
             }
             $statusCell = $Worksheet.Cells[$r, 9]
             $statusHex = $statusColors[[string]$statusCell.Value]
             if ($statusHex) {
                 $statusCell.Style.Font.Bold = $true
                 $statusCell.Style.Fill.PatternType = [OfficeOpenXml.Style.ExcelFillStyle]::Solid
-                Set-ExcelColorByte -ColorObj $statusCell.Style.Fill.BackgroundColor -Hex $statusHex
-                Set-ExcelColorByte -ColorObj $statusCell.Style.Font.Color -Hex 'FFFFFF'
+                Set-ExcelColorByte -ColorObj $statusCell.Style.Fill.BackgroundColor -Hex $statusHex | Out-Null
+                Set-ExcelColorByte -ColorObj $statusCell.Style.Font.Color -Hex 'FFFFFF' | Out-Null
             }
         }
     } catch { Write-Warning "Could not color Severity/Status cells (cosmetic only): $($_.Exception.Message)" }
@@ -1591,15 +1591,15 @@ function Set-SummaryDataColors {
             $critVal = 0; [void][int]::TryParse([string]$critCell.Value, [ref]$critVal)
             $critCell.Style.Font.Bold = $true
             $critCell.Style.Fill.PatternType = [OfficeOpenXml.Style.ExcelFillStyle]::Solid
-            Set-ExcelColorByte -ColorObj $critCell.Style.Fill.BackgroundColor -Hex $(if ($critVal -gt 0) { 'B8860B' } else { '1B5E20' })
-            Set-ExcelColorByte -ColorObj $critCell.Style.Font.Color -Hex 'FFFFFF'
+            Set-ExcelColorByte -ColorObj $critCell.Style.Fill.BackgroundColor -Hex $(if ($critVal -gt 0) { 'B8860B' } else { '1B5E20' }) | Out-Null
+            Set-ExcelColorByte -ColorObj $critCell.Style.Font.Color -Hex 'FFFFFF' | Out-Null
 
             $warnCell = $Worksheet.Cells[$r, 3]
             $warnVal = 0; [void][int]::TryParse([string]$warnCell.Value, [ref]$warnVal)
             $warnCell.Style.Font.Bold = $true
             $warnCell.Style.Fill.PatternType = [OfficeOpenXml.Style.ExcelFillStyle]::Solid
-            Set-ExcelColorByte -ColorObj $warnCell.Style.Fill.BackgroundColor -Hex $(if ($warnVal -gt 0) { '0F766E' } else { '1B5E20' })
-            Set-ExcelColorByte -ColorObj $warnCell.Style.Font.Color -Hex 'FFFFFF'
+            Set-ExcelColorByte -ColorObj $warnCell.Style.Fill.BackgroundColor -Hex $(if ($warnVal -gt 0) { '0F766E' } else { '1B5E20' }) | Out-Null
+            Set-ExcelColorByte -ColorObj $warnCell.Style.Font.Color -Hex 'FFFFFF' | Out-Null
         }
     } catch { Write-Warning "Could not color Summary Critical/Warning cells (cosmetic only): $($_.Exception.Message)" }
 }
