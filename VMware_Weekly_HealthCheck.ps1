@@ -1538,6 +1538,25 @@ function Set-FullBorder {
     } catch { Write-Warning "Could not add cell borders (cosmetic only): $($_.Exception.Message)" }
 }
 
+# Light alternating row banding (white / light blue-gray) on data rows, matching the approved
+# sample. Must be called BEFORE Set-IssuesDataColors/Set-SummaryDataColors so those calls'
+# Severity/Status/count cell colors overwrite the banding on just those columns, same as the
+# original sample.
+function Set-RowBanding {
+    param([Parameter(Mandatory)]$Worksheet, [Parameter(Mandatory)][int]$HeaderRow, [Parameter(Mandatory)][int]$LastRow, [Parameter(Mandatory)][int]$ColumnCount)
+    try {
+        for ($r = $HeaderRow + 1; $r -le $LastRow; $r++) {
+            if ((($r - $HeaderRow) % 2) -eq 0) {
+                for ($c = 1; $c -le $ColumnCount; $c++) {
+                    $cell = $Worksheet.Cells[$r, $c]
+                    $cell.Style.Fill.PatternType = [OfficeOpenXml.Style.ExcelFillStyle]::Solid
+                    Set-ExcelColorByte -ColorObj $cell.Style.Fill.BackgroundColor -Hex 'F2F4F7' | Out-Null
+                }
+            }
+        }
+    } catch { Write-Warning "Could not add row banding (cosmetic only): $($_.Exception.Message)" }
+}
+
 # Colors the title row (row 1) that Export-Excel's own -Title wrote as plain text (no
 # -TitleBackgroundColor was passed to Export-Excel - see Set-ExcelColorByte comment above for why).
 function Set-TitleRowColor {
@@ -1708,6 +1727,7 @@ function Export-IssuesWorkbook {
     Set-TitleRowColor -Worksheet $sumWs -ColumnCount 4
     $sumHeaderRow = Set-IssuesHeaderStyle -Worksheet $sumWs -ColumnCount 4
     $sumLastRow = $sumHeaderRow + $summaryRows.Count
+    Set-RowBanding -Worksheet $sumWs -HeaderRow $sumHeaderRow -LastRow $sumLastRow -ColumnCount 4
     Set-SummaryDataColors -Worksheet $sumWs -HeaderRow $sumHeaderRow -LastRow $sumLastRow
     Set-FullBorder -Worksheet $sumWs -FirstRow $sumHeaderRow -LastRow $sumLastRow -ColumnCount 4
     Close-ExcelPackage $sumPkg
@@ -1721,6 +1741,7 @@ function Export-IssuesWorkbook {
     Set-TitleRowColor -Worksheet $ws -ColumnCount 10
     $headerRow = Set-IssuesHeaderStyle -Worksheet $ws -ColumnCount 10
     $lastRow = $headerRow + $rows.Count
+    Set-RowBanding -Worksheet $ws -HeaderRow $headerRow -LastRow $lastRow -ColumnCount 10
     Set-IssuesDataColors -Worksheet $ws -HeaderRow $headerRow -LastRow $lastRow
 
     $widths = @(16,11,13,24,26,34,46,15,13,14)
