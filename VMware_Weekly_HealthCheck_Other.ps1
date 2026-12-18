@@ -21,11 +21,10 @@
 
     - Uses whatever vCenter sessions are already connected (Connect-VIServer done beforehand).
     - As a safeguard, any connected vCenter whose resolved site label IS -AmcSiteLabel (default
-      'AMC' - the working site label VMware_Weekly_HealthCheck.ps1 uses internally; it is only
-      cosmetically displayed as "SceneCinema" in the final rendered HTML) is skipped here with a
-      warning instead of collected, in case AMC's vCenter is ever still reachable from this jump
-      server too - avoids double-collecting a site VMware_Weekly_HealthCheck_AMC.ps1 already
-      covers.
+      'SceneCinema' - the site formerly called "AMC", renamed - the working site label
+      VMware_Weekly_HealthCheck.ps1 uses internally) is skipped here with a warning instead of
+      collected, in case that site's vCenter is ever still reachable from this jump server too -
+      avoids double-collecting a site VMware_Weekly_HealthCheck_AMC.ps1 already covers.
     - NEVER writes/modifies anything in vCenter. Every cmdlet used below is read-only.
 
 .NOTES
@@ -49,10 +48,11 @@ param(
     [hashtable]$SiteMap = @{},
     [string]$SiteMapPath = 'C:\temp\VMware_Weekly_Health_Check_SiteMap.xml',
 
-    # Site label that identifies AMC once resolved via -SiteMap/-SiteMapPath. Any connected
-    # vCenter that resolves to THIS label is skipped here (not collected), so it is never
-    # double-counted with VMware_Weekly_HealthCheck_AMC.ps1.
-    [string]$AmcSiteLabel = 'AMC',
+    # Site label that identifies this site (formerly "AMC", renamed to "SceneCinema") once
+    # resolved via -SiteMap/-SiteMapPath. Any connected vCenter that resolves to THIS label is
+    # skipped here (not collected), so it is never double-counted with
+    # VMware_Weekly_HealthCheck_AMC.ps1.
+    [string]$AmcSiteLabel = 'SceneCinema',
 
     [string]$OutputPath = (Join-Path $PSScriptRoot "VMware_HealthCheck_Exports"),
 
@@ -221,10 +221,11 @@ foreach ($VC in $Connections) {
             $Site = ($VCName -split '\.')[0]
         }
     }
-    # Safeguard: AMC is collected separately (VMware_Weekly_HealthCheck_AMC.ps1) - skip it here
-    # even if it happens to be reachable from this jump server too, to avoid double-collection.
+    # Safeguard: the -AmcSiteLabel site is collected separately (VMware_Weekly_HealthCheck_AMC.ps1)
+    # - skip it here even if it happens to be reachable from this jump server too, to avoid
+    # double-collection.
     if ($Site -eq $AmcSiteLabel) {
-        Write-Host "Skipping $Site ($VCName) - AMC is collected separately by VMware_Weekly_HealthCheck_AMC.ps1." -ForegroundColor Yellow
+        Write-Host "Skipping $Site ($VCName) - $AmcSiteLabel is collected separately by VMware_Weekly_HealthCheck_AMC.ps1." -ForegroundColor Yellow
         continue
     }
 

@@ -23,8 +23,7 @@
 .NOTES
     -BackupInfo / -DashboardSiteOrder are supplied HERE, not in the collector scripts, since they
     are manual/dashboard-only data, not something collected from vCenter - same defaults as
-    VMware_Weekly_HealthCheck.ps1 (keyed by the internal 'AMC' label, not the cosmetic
-    "SceneCinema" display name).
+    VMware_Weekly_HealthCheck.ps1 (keyed by 'SceneCinema', the site formerly called "AMC").
 
 .EXAMPLE
     .\VMware_Weekly_HealthCheck_Consolidate.ps1 -FindingsJsonPaths @(
@@ -50,12 +49,12 @@ param(
         'SEVEN Tabuk'   = @{ Appliance = 'Cohesity'; Schedule = '2:00 AM'; Retention = '15 Day - 4 Weeks - 1 Month'; Status = 'Healthy' }
         'SEVEN ABHA'    = @{ Appliance = 'Cohesity'; Schedule = '2:00 AM'; Retention = '15 Day - 4 Weeks - 1 Month'; Status = 'Healthy' }
         'SEVEN ALhamra' = @{ Status = 'Manual/External Required'; Notes = 'Site recently handed over - backup management not yet handed over to this team.' }
-        'AMC'           = @{ Appliance = 'Veeam'; Schedule = '5:00 AM'; Retention = '15 Day - 4 Weeks - 1 Month'; Status = 'Critical'; Notes = 'Veeam license expired' }
+        'SceneCinema'   = @{ Appliance = 'Veeam'; Schedule = '5:00 AM'; Retention = '15 Day - 4 Weeks - 1 Month'; Status = 'Critical'; Notes = 'Veeam license expired' }
         'Golf'          = @{ Status = 'Manual/External Required'; Notes = 'Newly onboarded site - backup management not yet handed over to this team.' }
     },
 
     # Display order for site tabs/rows in the HTML dashboard (Overview always comes first).
-    [string[]]$DashboardSiteOrder = @('SF-AQ','SEVEN Tabuk','SEVEN ABHA','SEVEN ALhamra','AMC','Golf'),
+    [string[]]$DashboardSiteOrder = @('SF-AQ','SEVEN Tabuk','SEVEN ABHA','SEVEN ALhamra','SceneCinema','Golf'),
 
     # Historical performance window label shown in the dashboard ("Last N Hours") - should match
     # what was passed to the two collector scripts for this run.
