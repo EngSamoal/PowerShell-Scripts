@@ -1115,9 +1115,19 @@ function Export-IssuesWorkbook {
     )
 
     if (-not (Get-Module -ListAvailable -Name ImportExcel)) {
-        throw "The ImportExcel PowerShell module is not installed (writes the Issues workbook - no Excel installation or sign-in required). Run: Install-Module ImportExcel -Scope CurrentUser"
+        Write-Host "ImportExcel module not found - installing it now (one-time, needs internet access)..." -ForegroundColor Yellow
+        try {
+            [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+            if (-not (Get-PackageProvider -Name NuGet -ListAvailable -ErrorAction SilentlyContinue)) {
+                Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Scope CurrentUser -Force | Out-Null
+            }
+            Install-Module -Name ImportExcel -Scope CurrentUser -Force -AllowClobber -ErrorAction Stop
+            Write-Host "ImportExcel installed." -ForegroundColor Green
+        } catch {
+            throw "Could not install the ImportExcel module automatically ($($_.Exception.Message)). Install it manually once: Install-Module ImportExcel -Scope CurrentUser"
+        }
     }
-    Import-Module ImportExcel -ErrorAction SilentlyContinue
+    Import-Module ImportExcel -ErrorAction Stop
 
     $rows = @(
         foreach ($s in $Summaries) {
