@@ -1490,26 +1490,118 @@ document.addEventListener('DOMContentLoaded', function() {
     Write-Host "Dashboard written: $dashboardPath" -ForegroundColor Cyan
 }
 
+# Sets an EPPlus cell color without betting on one specific SetColor overload - ImportExcel's own
+# -TitleBackgroundColor/-ConditionalText/Set-ExcelRange all go through SetColor(Color), which
+# fails on this installed EPPlus build ("Cannot find an overload for 'SetColor' and the argument
+# count: '1'"), meaning whichever EPPlus version a given machine has doesn't necessarily expose
+# that exact overload. Rather than guessing a single replacement signature, this tries several
+# known-possible overloads in turn and keeps the first one that doesn't throw, so it adapts to
+# whatever this EPPlus build actually has. Returns $true if any attempt worked, $false if none did
+# (callers treat that as "coloring skipped" rather than a failure - never blocks the workbook).
+function Set-ExcelColorByte {
+    param([Parameter(Mandatory)]$ColorObj, [Parameter(Mandatory)][string]$Hex)
+    $r = [System.Convert]::ToByte($Hex.Substring(0,2), 16)
+    $g = [System.Convert]::ToByte($Hex.Substring(2,2), 16)
+    $b = [System.Convert]::ToByte($Hex.Substring(4,2), 16)
+    $attempts = @(
+        { $ColorObj.SetColor([byte]255, $r, $g, $b) }
+        { $ColorObj.SetColor([System.Drawing.Color]::FromArgb($r, $g, $b)) }
+        { $ColorObj.SetColor("#$Hex") }
+        { $ColorObj.SetColor($Hex) }
+        { $ColorObj.SetColor([System.Drawing.ColorTranslator]::FromHtml("#$Hex")) }
+    )
+    foreach ($attempt in $attempts) {
+        try { & $attempt; return $true } catch { }
+    }
+    return $false
+}
+
+# Colors the title row (row 1) that Export-Excel's own -Title wrote as plain text (no
+# -TitleBackgroundColor was passed to Export-Excel - see Set-ExcelColorByte comment above for why).
+function Set-TitleRowColor {
+    param([Parameter(Mandatory)]$Worksheet, [Parameter(Mandatory)][int]$ColumnCount)
+    try {
+        for ($c = 1; $c -le $ColumnCount; $c++) {
+            $cell = $Worksheet.Cells[1, $c]
+            $cell.Style.Fill.PatternType = [OfficeOpenXml.Style.ExcelFillStyle]::Solid
+            Set-ExcelColorByte -ColorObj $cell.Style.Fill.BackgroundColor -Hex '1E3A5F'
+            Set-ExcelColorByte -ColorObj $cell.Style.Font.Color -Hex 'FFFFFF'
+        }
+    } catch { Write-Warning "Could not color the title row (cosmetic only): $($_.Exception.Message)" }
+}
+
 # Styles a worksheet's header row (bold, white text, dark navy fill) after Export-Excel has
-# already written it, via ImportExcel's own Set-ExcelRange cmdlet rather than raw EPPlus
-# Color.SetColor() calls - those failed in testing ("Cannot find an overload for 'SetColor' and
-# the argument count: '1'") because the exact Color API differs across EPPlus versions bundled
-# with different ImportExcel releases; Set-ExcelRange is maintained as part of the same module,
-# so it stays version-compatible. Wrapped in try/catch so a styling quirk on some future
-# ImportExcel version can never stop the workbook itself from being written - worst case the
-# header just isn't colored. Finds the header row by searching for it instead of assuming a
-# fixed row number, since -Title pushes it down by a row or two.
+# already written it. Finds the header row by searching for it instead of assuming a fixed row
+# number, since the title row pushes it down.
 function Set-IssuesHeaderStyle {
     param([Parameter(Mandatory)]$Worksheet, [Parameter(Mandatory)][int]$ColumnCount)
     $headerRow = 1
     for ($r = 1; $r -le 5; $r++) { if ($Worksheet.Cells[$r,1].Value -eq 'Site') { $headerRow = $r; break } }
     try {
-        $lastColLetter = [string][char](64 + $ColumnCount)
-        Set-ExcelRange -Worksheet $Worksheet -Range "A${headerRow}:${lastColLetter}${headerRow}" -BackgroundColor '#14263F' -FontColor White -Bold
+        for ($c = 1; $c -le $ColumnCount; $c++) {
+            $cell = $Worksheet.Cells[$headerRow, $c]
+            $cell.Style.Font.Bold = $true
+            $cell.Style.Fill.PatternType = [OfficeOpenXml.Style.ExcelFillStyle]::Solid
+            Set-ExcelColorByte -ColorObj $cell.Style.Fill.BackgroundColor -Hex '14263F'
+            Set-ExcelColorByte -ColorObj $cell.Style.Font.Color -Hex 'FFFFFF'
+        }
     } catch {
         Write-Warning "Could not color the header row (cosmetic only, workbook still written): $($_.Exception.Message)"
     }
     return $headerRow
+}
+
+# Colors each Issues-sheet data row's Severity (col B) and Status (col I) cell by its literal text
+# value - done as static per-cell coloring at generation time rather than Excel conditional
+# formatting rules (-ConditionalText), since that ImportExcel feature goes through the same broken
+# color path described above.
+function Set-IssuesDataColors {
+    param([Parameter(Mandatory)]$Worksheet, [Parameter(Mandatory)][int]$HeaderRow, [Parameter(Mandatory)][int]$LastRow)
+    $sevColors    = @{ 'Critical' = 'B8860B'; 'Warning' = '0F766E' }
+    $statusColors = @{ 'Open' = 'B8860B'; 'In Progress' = '0F766E'; 'Resolved' = '1B5E20' }
+    try {
+        for ($r = $HeaderRow + 1; $r -le $LastRow; $r++) {
+            $sevCell = $Worksheet.Cells[$r, 2]
+            $sevHex = $sevColors[[string]$sevCell.Value]
+            if ($sevHex) {
+                $sevCell.Style.Font.Bold = $true
+                $sevCell.Style.Fill.PatternType = [OfficeOpenXml.Style.ExcelFillStyle]::Solid
+                Set-ExcelColorByte -ColorObj $sevCell.Style.Fill.BackgroundColor -Hex $sevHex
+                Set-ExcelColorByte -ColorObj $sevCell.Style.Font.Color -Hex 'FFFFFF'
+            }
+            $statusCell = $Worksheet.Cells[$r, 9]
+            $statusHex = $statusColors[[string]$statusCell.Value]
+            if ($statusHex) {
+                $statusCell.Style.Font.Bold = $true
+                $statusCell.Style.Fill.PatternType = [OfficeOpenXml.Style.ExcelFillStyle]::Solid
+                Set-ExcelColorByte -ColorObj $statusCell.Style.Fill.BackgroundColor -Hex $statusHex
+                Set-ExcelColorByte -ColorObj $statusCell.Style.Font.Color -Hex 'FFFFFF'
+            }
+        }
+    } catch { Write-Warning "Could not color Severity/Status cells (cosmetic only): $($_.Exception.Message)" }
+}
+
+# Colors the Summary sheet's Critical/Warning count cells (col B/C) - gold/teal when the count is
+# above zero, dark green at zero - same reasoning as Set-IssuesDataColors above.
+function Set-SummaryDataColors {
+    param([Parameter(Mandatory)]$Worksheet, [Parameter(Mandatory)][int]$HeaderRow, [Parameter(Mandatory)][int]$LastRow)
+    try {
+        for ($r = $HeaderRow + 1; $r -le $LastRow; $r++) {
+            $critCell = $Worksheet.Cells[$r, 2]
+            $critVal = 0; [void][int]::TryParse([string]$critCell.Value, [ref]$critVal)
+            $critCell.Style.Font.Bold = $true
+            $critCell.Style.Fill.PatternType = [OfficeOpenXml.Style.ExcelFillStyle]::Solid
+            Set-ExcelColorByte -ColorObj $critCell.Style.Fill.BackgroundColor -Hex $(if ($critVal -gt 0) { 'B8860B' } else { '1B5E20' })
+            Set-ExcelColorByte -ColorObj $critCell.Style.Font.Color -Hex 'FFFFFF'
+
+            $warnCell = $Worksheet.Cells[$r, 3]
+            $warnVal = 0; [void][int]::TryParse([string]$warnCell.Value, [ref]$warnVal)
+            $warnCell.Style.Font.Bold = $true
+            $warnCell.Style.Fill.PatternType = [OfficeOpenXml.Style.ExcelFillStyle]::Solid
+            Set-ExcelColorByte -ColorObj $warnCell.Style.Fill.BackgroundColor -Hex $(if ($warnVal -gt 0) { '0F766E' } else { '1B5E20' })
+            Set-ExcelColorByte -ColorObj $warnCell.Style.Font.Color -Hex 'FFFFFF'
+        }
+    } catch { Write-Warning "Could not color Summary Critical/Warning cells (cosmetic only): $($_.Exception.Message)" }
 }
 
 # Writes the Issues workbook (.xlsx) - every Warning/Critical finding across all sites in one
@@ -1571,6 +1663,9 @@ function Export-IssuesWorkbook {
     if (Test-Path $excelPath) { Remove-Item $excelPath -Force }
 
     # ---- Summary sheet (written first so it lands as the first/leftmost tab) -------------------
+    # No -TitleBackgroundColor/-ConditionalText passed to Export-Excel here - those ImportExcel
+    # features go through the single-argument SetColor overload that this installed EPPlus build
+    # doesn't have. All coloring below is done afterward via Set-ExcelColorByte instead.
     $summaryRows = @(foreach ($s in $Summaries) {
         $ais  = @($s.ActionItems)
         $crit = @($ais | Where-Object { $_.Severity -eq 'High' }).Count
@@ -1584,52 +1679,25 @@ function Export-IssuesWorkbook {
         'Total Open Issues' = ($summaryRows | Measure-Object -Property 'Total Open Issues' -Sum).Sum
     }
 
-    $sumCond = @(
-        New-ConditionalText -ConditionalType GreaterThan -Text 0 -Range 'B:B' -BackgroundColor '#B8860B' -ConditionalTextColor White
-        New-ConditionalText -ConditionalType Equal        -Text 0 -Range 'B:B' -BackgroundColor '#1B5E20' -ConditionalTextColor White
-        New-ConditionalText -ConditionalType GreaterThan -Text 0 -Range 'C:C' -BackgroundColor '#0F766E' -ConditionalTextColor White
-        New-ConditionalText -ConditionalType Equal        -Text 0 -Range 'C:C' -BackgroundColor '#1B5E20' -ConditionalTextColor White
-    )
-    # Try the fully colored export first; some ImportExcel/EPPlus version combinations throw
-    # deep inside Export-Excel itself while applying -TitleBackgroundColor/-ConditionalText
-    # (confirmed in testing: "Cannot find an overload for 'SetColor'"), before this function's own
-    # code even runs, so a try/catch inside Set-IssuesHeaderStyle alone can't catch it. Falling
-    # back to a plain, colorless export on failure means a workbook is always produced either way.
-    try {
-        $sumPkg = $summaryRows | Export-Excel -Path $excelPath -WorksheetName 'Summary' `
-            -Title "VMware Health Check - Issues Summary by Site  |  Generated: $RunDateDisplay  |  $PeriodText" `
-            -TitleBold -TitleSize 13 -TitleBackgroundColor '#1E3A5F' -TitleFillPattern Solid `
-            -BoldTopRow -ConditionalText $sumCond -AutoSize -PassThru
-    } catch {
-        Write-Warning "Colored Summary export failed on this ImportExcel version ($($_.Exception.Message)) - retrying without colors."
-        if (Test-Path $excelPath) { Remove-Item $excelPath -Force }
-        $sumPkg = $summaryRows | Export-Excel -Path $excelPath -WorksheetName 'Summary' -BoldTopRow -AutoSize -PassThru
-    }
+    $sumPkg = $summaryRows | Export-Excel -Path $excelPath -WorksheetName 'Summary' `
+        -Title "VMware Health Check - Issues Summary by Site  |  Generated: $RunDateDisplay  |  $PeriodText" `
+        -TitleBold -TitleSize 13 -BoldTopRow -AutoSize -PassThru
     $sumWs = $sumPkg.Workbook.Worksheets['Summary']
-    Set-IssuesHeaderStyle -Worksheet $sumWs -ColumnCount 4 | Out-Null
+    Set-TitleRowColor -Worksheet $sumWs -ColumnCount 4
+    $sumHeaderRow = Set-IssuesHeaderStyle -Worksheet $sumWs -ColumnCount 4
+    Set-SummaryDataColors -Worksheet $sumWs -HeaderRow $sumHeaderRow -LastRow ($sumHeaderRow + $summaryRows.Count)
     Close-ExcelPackage $sumPkg
 
     # ---- Issues sheet (full itemized list, one row per open finding) -----------------------------
-    $condFormats = @(
-        New-ConditionalText -Text 'Critical'    -Range 'B:B' -BackgroundColor '#B8860B' -ConditionalTextColor White
-        New-ConditionalText -Text 'Warning'     -Range 'B:B' -BackgroundColor '#0F766E' -ConditionalTextColor White
-        New-ConditionalText -Text 'Open'        -Range 'I:I' -BackgroundColor '#B8860B' -ConditionalTextColor White
-        New-ConditionalText -Text 'In Progress' -Range 'I:I' -BackgroundColor '#0F766E' -ConditionalTextColor White
-        New-ConditionalText -Text 'Resolved'    -Range 'I:I' -BackgroundColor '#1B5E20' -ConditionalTextColor White
-    )
-    try {
-        $pkg = $rows | Export-Excel -Path $excelPath -WorksheetName 'Issues' `
-            -Title "VMware Health Check - Issues Requiring Action  |  Generated: $RunDateDisplay  |  $PeriodText" `
-            -TitleBold -TitleSize 13 -TitleBackgroundColor '#1E3A5F' -TitleFillPattern Solid `
-            -BoldTopRow -AutoFilter -ConditionalText $condFormats -PassThru
-    } catch {
-        Write-Warning "Colored Issues export failed on this ImportExcel version ($($_.Exception.Message)) - retrying without colors."
-        $pkg = $rows | Export-Excel -Path $excelPath -WorksheetName 'Issues' -BoldTopRow -AutoFilter -PassThru
-    }
+    $pkg = $rows | Export-Excel -Path $excelPath -WorksheetName 'Issues' `
+        -Title "VMware Health Check - Issues Requiring Action  |  Generated: $RunDateDisplay  |  $PeriodText" `
+        -TitleBold -TitleSize 13 -BoldTopRow -AutoFilter -PassThru
 
     $ws = $pkg.Workbook.Worksheets['Issues']
+    Set-TitleRowColor -Worksheet $ws -ColumnCount 10
     $headerRow = Set-IssuesHeaderStyle -Worksheet $ws -ColumnCount 10
     $lastRow = $headerRow + $rows.Count
+    Set-IssuesDataColors -Worksheet $ws -HeaderRow $headerRow -LastRow $lastRow
 
     $widths = @(16,11,13,24,26,34,46,15,13,14)
     try { for ($c = 1; $c -le $widths.Count; $c++) { $ws.Column($c).Width = $widths[$c - 1] } }
