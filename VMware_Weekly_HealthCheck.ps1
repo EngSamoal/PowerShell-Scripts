@@ -1557,18 +1557,28 @@ function Set-RowBanding {
     } catch { Write-Warning "Could not add row banding (cosmetic only): $($_.Exception.Message)" }
 }
 
-# Colors the title row (row 1) that Export-Excel's own -Title wrote as plain text (no
-# -TitleBackgroundColor was passed to Export-Excel - see Set-ExcelColorByte comment above for why).
-function Set-TitleRowColor {
-    param([Parameter(Mandatory)]$Worksheet, [Parameter(Mandatory)][int]$ColumnCount)
+# Writes and styles the 2-row banner above the header row - a navy title row, then a separate
+# plain-white italic subtitle row with the generation date/period (matching the approved sample's
+# two-row banner, not one combined row). Written manually (not via Export-Excel's own -Title,
+# which only produces a single row) - Export-Excel is called with -StartRow 3 so the header lands
+# at row 3, leaving rows 1-2 blank for this to fill in.
+function Set-TitleBanner {
+    param([Parameter(Mandatory)]$Worksheet, [Parameter(Mandatory)][int]$ColumnCount, [Parameter(Mandatory)][string]$Title, [Parameter(Mandatory)][string]$Subtitle)
     try {
-        for ($c = 1; $c -le $ColumnCount; $c++) {
-            $cell = $Worksheet.Cells[1, $c]
-            $cell.Style.Fill.PatternType = [OfficeOpenXml.Style.ExcelFillStyle]::Solid
-            Set-ExcelColorByte -ColorObj $cell.Style.Fill.BackgroundColor -Hex '1E3A5F' | Out-Null
-            Set-ExcelColorByte -ColorObj $cell.Style.Font.Color -Hex 'FFFFFF' | Out-Null
-        }
-    } catch { Write-Warning "Could not color the title row (cosmetic only): $($_.Exception.Message)" }
+        $Worksheet.Cells[1, 1, 1, $ColumnCount].Merge = $true
+        $Worksheet.Cells[1,1].Value = $Title
+        $Worksheet.Cells[1,1].Style.Font.Bold = $true
+        $Worksheet.Cells[1,1].Style.Font.Size = 14
+        $Worksheet.Cells[1,1].Style.Fill.PatternType = [OfficeOpenXml.Style.ExcelFillStyle]::Solid
+        Set-ExcelColorByte -ColorObj $Worksheet.Cells[1,1].Style.Fill.BackgroundColor -Hex '1E3A5F' | Out-Null
+        Set-ExcelColorByte -ColorObj $Worksheet.Cells[1,1].Style.Font.Color -Hex 'FFFFFF' | Out-Null
+        $Worksheet.Row(1).Height = 26
+
+        $Worksheet.Cells[2, 1, 2, $ColumnCount].Merge = $true
+        $Worksheet.Cells[2,1].Value = $Subtitle
+        $Worksheet.Cells[2,1].Style.Font.Italic = $true
+        $Worksheet.Row(2).Height = 18
+    } catch { Write-Warning "Could not write the title banner (cosmetic only): $($_.Exception.Message)" }
 }
 
 # Styles a worksheet's header row (bold, white text, dark navy fill) after Export-Excel has
@@ -1720,11 +1730,9 @@ function Export-IssuesWorkbook {
         'Total Open Issues' = ($summaryRows | Measure-Object -Property 'Total Open Issues' -Sum).Sum
     }
 
-    $sumPkg = $summaryRows | Export-Excel -Path $excelPath -WorksheetName 'Summary' `
-        -Title "VMware Health Check - Issues Summary by Site  |  Generated: $RunDateDisplay  |  $PeriodText" `
-        -TitleBold -TitleSize 13 -BoldTopRow -AutoSize -PassThru
+    $sumPkg = $summaryRows | Export-Excel -Path $excelPath -WorksheetName 'Summary' -StartRow 3 -BoldTopRow -AutoSize -PassThru
     $sumWs = $sumPkg.Workbook.Worksheets['Summary']
-    Set-TitleRowColor -Worksheet $sumWs -ColumnCount 4
+    Set-TitleBanner -Worksheet $sumWs -ColumnCount 4 -Title 'VMware Health Check - Issues Summary by Site' -Subtitle "Generated: $RunDateDisplay  |  $PeriodText"
     $sumHeaderRow = Set-IssuesHeaderStyle -Worksheet $sumWs -ColumnCount 4
     $sumLastRow = $sumHeaderRow + $summaryRows.Count
     Set-RowBanding -Worksheet $sumWs -HeaderRow $sumHeaderRow -LastRow $sumLastRow -ColumnCount 4
@@ -1733,12 +1741,10 @@ function Export-IssuesWorkbook {
     Close-ExcelPackage $sumPkg
 
     # ---- Issues sheet (full itemized list, one row per open finding) -----------------------------
-    $pkg = $rows | Export-Excel -Path $excelPath -WorksheetName 'Issues' `
-        -Title "VMware Health Check - Issues Requiring Action  |  Generated: $RunDateDisplay  |  $PeriodText" `
-        -TitleBold -TitleSize 13 -BoldTopRow -AutoFilter -PassThru
+    $pkg = $rows | Export-Excel -Path $excelPath -WorksheetName 'Issues' -StartRow 3 -BoldTopRow -AutoFilter -PassThru
 
     $ws = $pkg.Workbook.Worksheets['Issues']
-    Set-TitleRowColor -Worksheet $ws -ColumnCount 10
+    Set-TitleBanner -Worksheet $ws -ColumnCount 10 -Title 'VMware Health Check - Issues Requiring Action' -Subtitle "Generated: $RunDateDisplay  |  $PeriodText"
     $headerRow = Set-IssuesHeaderStyle -Worksheet $ws -ColumnCount 10
     $lastRow = $headerRow + $rows.Count
     Set-RowBanding -Worksheet $ws -HeaderRow $headerRow -LastRow $lastRow -ColumnCount 10
