@@ -1311,10 +1311,21 @@ function Export-IssuesWorkbook {
         New-ConditionalText -ConditionalType GreaterThan -Text 0 -Range 'C:C' -BackgroundColor '#0F766E' -ConditionalTextColor White
         New-ConditionalText -ConditionalType Equal        -Text 0 -Range 'C:C' -BackgroundColor '#1B5E20' -ConditionalTextColor White
     )
-    $sumPkg = $summaryRows | Export-Excel -Path $excelPath -WorksheetName 'Summary' `
-        -Title "VMware Health Check - Issues Summary by Site  |  Generated: $RunDateDisplay  |  $PeriodText" `
-        -TitleBold -TitleSize 13 -TitleBackgroundColor '#1E3A5F' -TitleFillPattern Solid `
-        -BoldTopRow -ConditionalText $sumCond -AutoSize -PassThru
+    # Try the fully colored export first; some ImportExcel/EPPlus version combinations throw
+    # deep inside Export-Excel itself while applying -TitleBackgroundColor/-ConditionalText
+    # (confirmed in testing: "Cannot find an overload for 'SetColor'"), before this function's own
+    # code even runs, so a try/catch inside Set-IssuesHeaderStyle alone can't catch it. Falling
+    # back to a plain, colorless export on failure means a workbook is always produced either way.
+    try {
+        $sumPkg = $summaryRows | Export-Excel -Path $excelPath -WorksheetName 'Summary' `
+            -Title "VMware Health Check - Issues Summary by Site  |  Generated: $RunDateDisplay  |  $PeriodText" `
+            -TitleBold -TitleSize 13 -TitleBackgroundColor '#1E3A5F' -TitleFillPattern Solid `
+            -BoldTopRow -ConditionalText $sumCond -AutoSize -PassThru
+    } catch {
+        Write-Warning "Colored Summary export failed on this ImportExcel version ($($_.Exception.Message)) - retrying without colors."
+        if (Test-Path $excelPath) { Remove-Item $excelPath -Force }
+        $sumPkg = $summaryRows | Export-Excel -Path $excelPath -WorksheetName 'Summary' -BoldTopRow -AutoSize -PassThru
+    }
     $sumWs = $sumPkg.Workbook.Worksheets['Summary']
     Set-IssuesHeaderStyle -Worksheet $sumWs -ColumnCount 4 | Out-Null
     Close-ExcelPackage $sumPkg
@@ -1327,10 +1338,15 @@ function Export-IssuesWorkbook {
         New-ConditionalText -Text 'In Progress' -Range 'I:I' -BackgroundColor '#0F766E' -ConditionalTextColor White
         New-ConditionalText -Text 'Resolved'    -Range 'I:I' -BackgroundColor '#1B5E20' -ConditionalTextColor White
     )
-    $pkg = $rows | Export-Excel -Path $excelPath -WorksheetName 'Issues' `
-        -Title "VMware Health Check - Issues Requiring Action  |  Generated: $RunDateDisplay  |  $PeriodText" `
-        -TitleBold -TitleSize 13 -TitleBackgroundColor '#1E3A5F' -TitleFillPattern Solid `
-        -BoldTopRow -AutoFilter -ConditionalText $condFormats -PassThru
+    try {
+        $pkg = $rows | Export-Excel -Path $excelPath -WorksheetName 'Issues' `
+            -Title "VMware Health Check - Issues Requiring Action  |  Generated: $RunDateDisplay  |  $PeriodText" `
+            -TitleBold -TitleSize 13 -TitleBackgroundColor '#1E3A5F' -TitleFillPattern Solid `
+            -BoldTopRow -AutoFilter -ConditionalText $condFormats -PassThru
+    } catch {
+        Write-Warning "Colored Issues export failed on this ImportExcel version ($($_.Exception.Message)) - retrying without colors."
+        $pkg = $rows | Export-Excel -Path $excelPath -WorksheetName 'Issues' -BoldTopRow -AutoFilter -PassThru
+    }
 
     $ws = $pkg.Workbook.Worksheets['Issues']
     $headerRow = Set-IssuesHeaderStyle -Worksheet $ws -ColumnCount 10
