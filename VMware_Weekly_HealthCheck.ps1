@@ -790,6 +790,7 @@ function Get-SiteDashboardSummary {
                 Severity = if ($_.Status -eq 'Critical') { 'High' } else { 'Medium' }
                 Area     = $_.Area
                 Object   = $_.Object
+                Cluster  = $_.Cluster
                 Item     = $_.Item
                 Value    = Get-ActionItemDisplayValue -Item $_.Item -Value $_.Value
                 Notes    = $_.Notes
@@ -800,6 +801,7 @@ function Get-SiteDashboardSummary {
             Severity = if ($backupStatus -eq 'Critical') { 'High' } else { 'Medium' }
             Area     = 'Backup & DR'
             Object   = $SiteLabel
+            Cluster  = ''
             Item     = 'Backup & Disaster Recovery'
             Value    = "$($backupDetail.Appliance) - Status: $backupStatus"
             Notes    = $backupDetail.Notes
@@ -1054,7 +1056,7 @@ function Write-DashboardHtml {
           <div class="action-card $sevClass">
             <div class="ac-head"><span class="sev-badge $sevClass">$($_.Severity)</span></div>
             <div class="ac-title">$(ConvertTo-HtmlSafe $_.Item): $(ConvertTo-HtmlSafe $_.Value)</div>
-            <div class="ac-sub">$(ConvertTo-HtmlSafe $_.Object)</div>
+            <div class="ac-sub">$(ConvertTo-HtmlSafe $_.Object)$(if ($_.Cluster) { " &middot; $(ConvertTo-HtmlSafe $_.Cluster)" })</div>
 $(if ($_.Notes) { "            <div class=`"ac-notes`">$(ConvertTo-HtmlSafe $_.Notes)</div>" })
           </div>
 "@
@@ -1607,7 +1609,7 @@ function Set-IssuesHeaderStyle {
 # formatting rules (-ConditionalText), since that ImportExcel feature goes through the same broken
 # color path described above.
 function Set-IssuesDataColors {
-    param([Parameter(Mandatory)]$Worksheet, [Parameter(Mandatory)][int]$HeaderRow, [Parameter(Mandatory)][int]$LastRow)
+    param([Parameter(Mandatory)]$Worksheet, [Parameter(Mandatory)][int]$HeaderRow, [Parameter(Mandatory)][int]$LastRow, [int]$StatusColumn = 10)
     $sevColors    = @{ 'Critical' = 'B8860B'; 'Warning' = '0F766E' }
     $statusColors = @{ 'Open' = 'B8860B'; 'In Progress' = '0F766E'; 'Resolved' = '1B5E20' }
     try {
@@ -1620,7 +1622,7 @@ function Set-IssuesDataColors {
                 Set-ExcelColorByte -ColorObj $sevCell.Style.Fill.BackgroundColor -Hex $sevHex | Out-Null
                 Set-ExcelColorByte -ColorObj $sevCell.Style.Font.Color -Hex 'FFFFFF' | Out-Null
             }
-            $statusCell = $Worksheet.Cells[$r, 9]
+            $statusCell = $Worksheet.Cells[$r, $StatusColumn]
             $statusHex = $statusColors[[string]$statusCell.Value]
             if ($statusHex) {
                 $statusCell.Style.Font.Bold = $true
@@ -1690,6 +1692,7 @@ function Export-IssuesWorkbook {
                     Severity                  = if ($ai.Severity -eq 'High') { 'Critical' } else { 'Warning' }
                     Area                      = $(if ($ai.Area) { $ai.Area } else { 'General' })
                     Object                    = $ai.Object
+                    Cluster                   = $(if ($ai.Cluster) { $ai.Cluster } else { '' })
                     Issue                     = $ai.Item
                     'Current Value / Finding' = $ai.Value
                     'Recommended Action'      = $(if ($ai.Notes) { $ai.Notes } else { 'Review and remediate per standard procedure.' })
@@ -1703,7 +1706,7 @@ function Export-IssuesWorkbook {
     $hasIssues = $rows.Count -gt 0
     if (-not $hasIssues) {
         $rows = @([pscustomobject]@{
-            Site = '(none)'; Severity = ''; Area = ''; Object = ''
+            Site = '(none)'; Severity = ''; Area = ''; Object = ''; Cluster = ''
             Issue = 'No Warning/Critical findings in this run'
             'Current Value / Finding' = ''; 'Recommended Action' = ''
             'Date Identified' = $RunDateDisplay; Status = ''; Owner = ''
@@ -1744,20 +1747,20 @@ function Export-IssuesWorkbook {
     $pkg = $rows | Export-Excel -Path $excelPath -WorksheetName 'Issues' -StartRow 3 -TableStyle None -BoldTopRow -AutoFilter -PassThru
 
     $ws = $pkg.Workbook.Worksheets['Issues']
-    Set-TitleBanner -Worksheet $ws -ColumnCount 10 -Title 'VMware Health Check - Issues Requiring Action' -Subtitle "Generated: $RunDateDisplay  |  $PeriodText"
-    $headerRow = Set-IssuesHeaderStyle -Worksheet $ws -ColumnCount 10
+    Set-TitleBanner -Worksheet $ws -ColumnCount 11 -Title 'VMware Health Check - Issues Requiring Action' -Subtitle "Generated: $RunDateDisplay  |  $PeriodText"
+    $headerRow = Set-IssuesHeaderStyle -Worksheet $ws -ColumnCount 11
     $lastRow = $headerRow + $rows.Count
-    Set-RowBanding -Worksheet $ws -HeaderRow $headerRow -LastRow $lastRow -ColumnCount 10
-    Set-IssuesDataColors -Worksheet $ws -HeaderRow $headerRow -LastRow $lastRow
+    Set-RowBanding -Worksheet $ws -HeaderRow $headerRow -LastRow $lastRow -ColumnCount 11
+    Set-IssuesDataColors -Worksheet $ws -HeaderRow $headerRow -LastRow $lastRow -StatusColumn 10
 
-    $widths = @(16,11,13,24,26,34,46,15,13,14)
+    $widths = @(16,11,13,24,18,26,34,46,15,13,14)
     try { for ($c = 1; $c -le $widths.Count; $c++) { $ws.Column($c).Width = $widths[$c - 1] } }
     catch { Write-Warning "Could not set column widths (cosmetic only): $($_.Exception.Message)" }
 
     try {
         for ($r = $headerRow + 1; $r -le $lastRow; $r++) {
-            $ws.Cells[$r,6].Style.WrapText = $true
             $ws.Cells[$r,7].Style.WrapText = $true
+            $ws.Cells[$r,8].Style.WrapText = $true
         }
     } catch { Write-Warning "Could not enable word-wrap (cosmetic only): $($_.Exception.Message)" }
 
@@ -1766,14 +1769,14 @@ function Export-IssuesWorkbook {
 
     if ($hasIssues) {
       try {
-        $dv = $ws.DataValidations.AddListValidation("I$($headerRow + 1):I$lastRow")
+        $dv = $ws.DataValidations.AddListValidation("J$($headerRow + 1):J$lastRow")
         $dv.Formula.Values.Add('Open')
         $dv.Formula.Values.Add('In Progress')
         $dv.Formula.Values.Add('Resolved')
       } catch { Write-Warning "Could not add the Status dropdown (cosmetic only): $($_.Exception.Message)" }
     }
 
-    Set-FullBorder -Worksheet $ws -FirstRow $headerRow -LastRow $lastRow -ColumnCount 10
+    Set-FullBorder -Worksheet $ws -FirstRow $headerRow -LastRow $lastRow -ColumnCount 11
 
     Close-ExcelPackage $pkg
     Write-Host "Issues workbook written: $excelPath" -ForegroundColor Cyan
