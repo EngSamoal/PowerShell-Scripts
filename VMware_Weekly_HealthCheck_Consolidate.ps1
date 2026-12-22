@@ -69,7 +69,12 @@ param(
     # 1 = HTML dashboard only, 2 = Issues Excel workbook only, 3 = both. If not supplied, an
     # interactive menu asks for it (so the script still works unattended when scripted/scheduled).
     [ValidateSet('1','2','3')]
-    [string]$Mode
+    [string]$Mode,
+
+    # Optional path to a previously generated Issues Excel workbook (from this or an earlier run)
+    # that someone has filled in - its "Action plan"/Status/Owner columns are read back in and
+    # shown on the matching Action Plan card in the dashboard (matched by Site + Object + Issue).
+    [string]$ActionPlanXlsxPath
 )
 
 $ScriptBuild = '2026-12-01-02-consolidate'
@@ -91,6 +96,65 @@ if (-not $Mode) {
     do {
         $Mode = Read-Host "Enter 1, 2 or 3"
     } while ($Mode -notin '1','2','3')
+}
+
+# Reads a previously generated/edited Issues workbook and returns a lookup, keyed by
+# "Site|Object|Issue", of each row's manually filled Action plan/Status/Owner - so a plan typed
+# into an earlier Excel export can be shown back on the matching Action Plan card. The "Action
+# plan" column is matched by name flexibly (case/spacing-insensitive) since it's a column a person
+# typed into by hand; Site/Object/Issue/Status/Owner are read by their exact names since those come
+# from this script's own export template unchanged.
+function Import-ActionPlanOverrides {
+    param([Parameter(Mandatory)][string]$Path)
+
+    if (-not (Test-Path $Path)) { throw "-ActionPlanXlsxPath file not found: $Path" }
+    if (-not (Get-Module -ListAvailable -Name ImportExcel)) {
+        Write-Host "ImportExcel module not found - installing it now (one-time, needs internet access)..." -ForegroundColor Yellow
+        try {
+            [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+            if (-not (Get-PackageProvider -Name NuGet -ListAvailable -ErrorAction SilentlyContinue)) {
+                Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Scope CurrentUser -Force | Out-Null
+            }
+            Install-Module -Name ImportExcel -Scope CurrentUser -Force -AllowClobber -ErrorAction Stop
+        } catch {
+            throw "Could not install the ImportExcel module automatically ($($_.Exception.Message)). Install it manually once: Install-Module ImportExcel -Scope CurrentUser"
+        }
+    }
+    Import-Module ImportExcel -ErrorAction Stop
+
+    $importedRows = @(Import-Excel -Path $Path -WorksheetName 'Issues' -StartRow 3)
+    $map = @{}
+    foreach ($row in $importedRows) {
+        if (-not $row.Site -or -not $row.Issue) { continue }
+        $planProp = $row.PSObject.Properties | Where-Object { ($_.Name -replace '\s','') -ieq 'actionplan' } | Select-Object -First 1
+        $planText = if ($planProp) { [string]$planProp.Value } else { '' }
+        if (-not $planText -and -not $row.Status -and -not $row.Owner) { continue }
+        $key = "$($row.Site)|$($row.Object)|$($row.Issue)"
+        $map[$key] = [pscustomobject]@{
+            ActionPlan = $planText
+            Status     = [string]$row.Status
+            Owner      = [string]$row.Owner
+        }
+    }
+    Write-Host "Loaded $($map.Count) action plan override(s) from: $Path" -ForegroundColor Cyan
+    return $map
+}
+
+function Get-ActionPlanOverride {
+    param([string]$Site, [string]$Object, [string]$Issue)
+    if (-not $Global:ActionPlanOverrides -or $Global:ActionPlanOverrides.Count -eq 0) { return $null }
+    $key = "$Site|$Object|$Issue"
+    if ($Global:ActionPlanOverrides.ContainsKey($key)) { return $Global:ActionPlanOverrides[$key] }
+    return $null
+}
+
+$Global:ActionPlanOverrides = @{}
+if ($ActionPlanXlsxPath) {
+    try {
+        $Global:ActionPlanOverrides = Import-ActionPlanOverrides -Path $ActionPlanXlsxPath
+    } catch {
+        Write-Warning "Could not load -ActionPlanXlsxPath '$ActionPlanXlsxPath': $($_.Exception.Message)"
+    }
 }
 
 # ---- Embedded header logos (base64 PNG, no external file dependency at runtime) ----------------
@@ -396,25 +460,33 @@ function Get-SiteDashboardSummary {
     $ActionItems = @($SiteFindings | Where-Object { $_.Status -in 'Critical','Warning' } |
         Sort-Object @{Expression = { if ($_.Status -eq 'Critical') { 0 } else { 1 } }} |
         ForEach-Object {
+            $planOverride = Get-ActionPlanOverride -Site $SiteLabel -Object $_.Object -Issue $_.Item
             [pscustomobject]@{
-                Severity = if ($_.Status -eq 'Critical') { 'High' } else { 'Medium' }
-                Area     = $_.Area
-                Object   = $_.Object
-                Cluster  = $_.Cluster
-                Item     = $_.Item
-                Value    = Get-ActionItemDisplayValue -Item $_.Item -Value $_.Value
-                Notes    = $_.Notes
+                Severity   = if ($_.Status -eq 'Critical') { 'High' } else { 'Medium' }
+                Area       = $_.Area
+                Object     = $_.Object
+                Cluster    = $_.Cluster
+                Item       = $_.Item
+                Value      = Get-ActionItemDisplayValue -Item $_.Item -Value $_.Value
+                Notes      = $_.Notes
+                ActionPlan = $(if ($planOverride) { $planOverride.ActionPlan } else { '' })
+                PlanStatus = $(if ($planOverride) { $planOverride.Status } else { '' })
+                PlanOwner  = $(if ($planOverride) { $planOverride.Owner } else { '' })
             }
         })
     if ($backupStatus -in 'Critical','Warning') {
+        $backupPlanOverride = Get-ActionPlanOverride -Site $SiteLabel -Object $SiteLabel -Issue 'Backup & Disaster Recovery'
         $ActionItems = @([pscustomobject]@{
-            Severity = if ($backupStatus -eq 'Critical') { 'High' } else { 'Medium' }
-            Area     = 'Backup & DR'
-            Object   = $SiteLabel
-            Cluster  = ''
-            Item     = 'Backup & Disaster Recovery'
-            Value    = "$($backupDetail.Appliance) - Status: $backupStatus"
-            Notes    = $backupDetail.Notes
+            Severity   = if ($backupStatus -eq 'Critical') { 'High' } else { 'Medium' }
+            Area       = 'Backup & DR'
+            Object     = $SiteLabel
+            Cluster    = ''
+            Item       = 'Backup & Disaster Recovery'
+            Value      = "$($backupDetail.Appliance) - Status: $backupStatus"
+            Notes      = $backupDetail.Notes
+            ActionPlan = $(if ($backupPlanOverride) { $backupPlanOverride.ActionPlan } else { '' })
+            PlanStatus = $(if ($backupPlanOverride) { $backupPlanOverride.Status } else { '' })
+            PlanOwner  = $(if ($backupPlanOverride) { $backupPlanOverride.Owner } else { '' })
         }) + $ActionItems
     }
 
@@ -664,10 +736,11 @@ function Write-DashboardHtml {
                 $sevClass = if ($_.Severity -eq 'High') { 'high' } else { 'med' }
 @"
           <div class="action-card $sevClass">
-            <div class="ac-head"><span class="sev-badge $sevClass">$($_.Severity)</span></div>
+            <div class="ac-head"><span class="sev-badge $sevClass">$($_.Severity)</span>$(if ($_.PlanStatus) { " <span class=`"plan-status-badge`">$(ConvertTo-HtmlSafe $_.PlanStatus)</span>" })</div>
             <div class="ac-title">$(ConvertTo-HtmlSafe $_.Item): $(ConvertTo-HtmlSafe $_.Value)</div>
             <div class="ac-sub">$(ConvertTo-HtmlSafe $_.Object)$(if ($_.Cluster) { " &middot; $(ConvertTo-HtmlSafe $_.Cluster)" })</div>
 $(if ($_.Notes) { "            <div class=`"ac-notes`">$(ConvertTo-HtmlSafe $_.Notes)</div>" })
+$(if ($_.ActionPlan) { "            <div class=`"ac-plan`"><strong>Action Plan:</strong> $(ConvertTo-HtmlSafe $_.ActionPlan)$(if ($_.PlanOwner) { " (Owner: $(ConvertTo-HtmlSafe $_.PlanOwner))" })</div>" })
           </div>
 "@
             }) -join "`n"
@@ -957,6 +1030,8 @@ $clusterTableRows
   .action-card .ac-title { font-weight:bold; font-size:14px; color:#1a1a1a; margin-bottom:5px; line-height:1.3; }
   .action-card .ac-sub { font-size:12.5px; color:#666; }
   .action-card .ac-notes { font-size:12px; color:#8a6100; margin-top:6px; font-style:italic; }
+  .action-card .ac-plan { font-size:12.5px; color:#1565C0; margin-top:6px; padding-top:6px; border-top:1px dashed #ddd; }
+  .plan-status-badge { padding:2px 9px; border-radius:6px; font-size:10.5px; font-weight:bold; background:#eef2f5; color:#444; margin-left:6px; }
   .standard-notes { list-style:disc; padding-left:20px; color:#666; font-size:14px; margin:14px 0 0; }
   .standard-notes li { margin-bottom:6px; }
   .summary-text { color:#444; font-size:15px; line-height:1.6; }
