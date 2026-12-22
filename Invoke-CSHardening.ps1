@@ -1,4 +1,4 @@
-# Windows Server 2025 security hardening (Qualys Policy Compliance): check, fix, undo
+﻿# Windows Server 2025 security hardening (Qualys Policy Compliance): check, fix, undo
 # Uses: your current vCenter connection, C:\temp\vmlist.txt (VM names), C:\temp\wincred.xml (Windows login).
 #   . C:\temp\Invoke-CSHardening.ps1      loads the commands, changes nothing
 #   Test-Cs                               read-only check of all servers; results in one CSV: C:\temp\CSHardening\CS_AllServers.csv
@@ -183,7 +183,8 @@ function Invoke-Cs([string]$Name, [string]$Mode) {
     $c = switch ($r.Status) { 'OK' { 'Green' } 'TO FIX' { 'Red' } default { 'Yellow' } }
     Write-Host ($fmt -f $r.CID, $r.Status, $r.Setting, $r.Current, $r.Expected) -ForegroundColor $c
   }
-  Write-Host ("OK: {0}   TO FIX: {1}   DECISION: {2}" -f @($rows | Where-Object Status -eq 'OK').Count, @($rows | Where-Object Status -eq 'TO FIX').Count, @($rows | Where-Object Status -eq 'DECISION').Count)
+  $nOk = @($rows | Where-Object Status -eq 'OK').Count; $nFix = @($rows | Where-Object Status -eq 'TO FIX').Count; $nDec = @($rows | Where-Object Status -eq 'DECISION').Count; $bg = if ($nFix) { 'DarkRed' } else { 'DarkGreen' }
+  Write-Host ''; Write-Host (' OK: {0}   TO FIX: {1}   DECISION: {2} ' -f $nOk, $nFix, $nDec) -ForegroundColor White -BackgroundColor $bg; Write-Host ''
   # one CSV for all servers: this server's rows are replaced, other servers are kept
   $old = @(); if (Test-Path $AllCsv) { try { $old = @(Import-Csv $AllCsv -ErrorAction Stop | Where-Object Server -ne $Name) } catch { } }
   $all = @($old) + $rows | Sort-Object Server, { [int]$_.CID }

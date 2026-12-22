@@ -163,7 +163,8 @@ function Invoke-CsLocal([string]$Mode) {
     $c = switch ($r.Status) { 'OK' { 'Green' } 'TO FIX' { 'Red' } default { 'Yellow' } }
     Write-Host ($fmt -f $r.CID, $r.Status, $r.Setting, $r.Current, $r.Expected) -ForegroundColor $c
   }
-  Write-Host ("OK: {0}   TO FIX: {1}   DECISION: {2}" -f @($rows | Where-Object Status -eq 'OK').Count, @($rows | Where-Object Status -eq 'TO FIX').Count, @($rows | Where-Object Status -eq 'DECISION').Count)
+  $nOk = @($rows | Where-Object Status -eq 'OK').Count; $nFix = @($rows | Where-Object Status -eq 'TO FIX').Count; $nDec = @($rows | Where-Object Status -eq 'DECISION').Count; $bg = if ($nFix) { 'DarkRed' } else { 'DarkGreen' }
+  Write-Host ''; Write-Host (' OK: {0}   TO FIX: {1}   DECISION: {2} ' -f $nOk, $nFix, $nDec) -ForegroundColor White -BackgroundColor $bg; Write-Host ''
   $csv = "C:\temp\CSHardening\CS_$($name)_$($Mode)_$(Get-Date -f yyyyMMdd_HHmmss).csv"
   $rows | Export-Csv $csv -NoTypeInformation; Write-Host "Saved: $csv"
 }
