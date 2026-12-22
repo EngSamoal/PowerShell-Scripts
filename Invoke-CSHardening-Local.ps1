@@ -1,4 +1,4 @@
-# Al-Hamra FEC Embed - Qualys CS hardening: run INSIDE each server (no PowerCLI)
+# Qualys CS hardening (Windows Server 2025): run INSIDE each server (no PowerCLI)
 # Open "Windows PowerShell ISE" or "Windows PowerShell" as Administrator (NOT the x86 one), then:
 #   . C:\temp\Invoke-CSHardening-Local.ps1; Test-Cs     read-only check
 #   . C:\temp\Invoke-CSHardening-Local.ps1; Set-Cs      fix (saves the old values first)
@@ -154,10 +154,14 @@ function Invoke-CsLocal([string]$Mode) {
   Write-Host "`n===== $name ($Mode)  $when =====" -ForegroundColor Cyan
   $out | Where-Object { $_ -like 'INFO|*' } | ForEach-Object { Write-Host $_.Substring(5) }
   $rows = @($out | Where-Object { $_ -like 'ROW|*' } | ForEach-Object { $p = $_ -split '\|'; [pscustomobject]@{ Server=$name; CID=$p[1]; Category=$p[2]; Setting=$p[3]; Reported=$p[4]; Current=$p[5]; Expected=$p[6]; Status=$p[7]; Checked=$when } })
-  Write-Host ('{0,-6} {1,-9} {2,-34} {3,-28} {4}' -f 'CID','STATUS','SETTING','CURRENT','EXPECTED')
-  foreach ($r in $rows) {
+  $sh = { param($s) foreach ($p in @(@('Deny access to this computer from the network','Deny network logon'), @('Deny log on through Remote Desktop','Deny RDP logon'), @('Access this computer from the network','Network logon'), @('Act as part of the operating system','Act as part of OS'), @('Force shutdown from a remote system','Force remote shutdown'), @('Block JavaScript/VBScript from starting downloads','Block JS/VBS downloads'), @('Report dropped Dynamic Signature events','Report dropped Dyn. Signatures'), @('Allow Network Protection on Windows Server','Network Protection on Server'), @(' channel (Broad)',' (Broad)'), @('Local account and member of Administrators','Local admin accounts'), @('Includes: ','incl. '), @('Authenticated Users','Auth Users'), @('Administrators','Admins'), @('Backup Operators','Backup Ops'), @('Success and Failure','Success+Failure'))) { $s = $s.Replace($p[0], $p[1]) }; $s }
+  $disp = @($rows | ForEach-Object { [pscustomobject]@{ CID=$_.CID; Status=$_.Status; Setting=(& $sh "$($_.Setting)"); Current=(& $sh "$($_.Current)"); Expected=(& $sh "$($_.Expected)") } })
+  $w = @{}; foreach ($k in 'Setting','Current') { $w[$k] = 2 + [Math]::Max($k.Length, [int](@($disp | ForEach-Object { "$($_.$k)".Length }) | Measure-Object -Maximum).Maximum) }
+  $fmt = '{0,-6} {1,-9} {2,-' + $w['Setting'] + '} {3,-' + $w['Current'] + '} {4}'
+  Write-Host ($fmt -f 'CID','STATUS','SETTING','CURRENT','EXPECTED')
+  foreach ($r in $disp) {
     $c = switch ($r.Status) { 'OK' { 'Green' } 'TO FIX' { 'Red' } default { 'Yellow' } }
-    Write-Host ('{0,-6} {1,-9} {2,-34} {3,-28} {4}' -f $r.CID, $r.Status, (Cut $r.Setting 34), (Cut $r.Current 28), (Cut $r.Expected 28)) -ForegroundColor $c
+    Write-Host ($fmt -f $r.CID, $r.Status, $r.Setting, $r.Current, $r.Expected) -ForegroundColor $c
   }
   Write-Host ("OK: {0}   TO FIX: {1}   DECISION: {2}" -f @($rows | Where-Object Status -eq 'OK').Count, @($rows | Where-Object Status -eq 'TO FIX').Count, @($rows | Where-Object Status -eq 'DECISION').Count)
   $csv = "C:\temp\CSHardening\CS_$($name)_$($Mode)_$(Get-Date -f yyyyMMdd_HHmmss).csv"
