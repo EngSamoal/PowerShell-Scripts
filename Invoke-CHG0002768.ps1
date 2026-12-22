@@ -506,19 +506,24 @@ function Get-SoftwareState {
     }
     # OpenSSL DLLs bundled in programs
     $dlls = @(foreach ($root in @($env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:ProgramData)) { foreach ($flt in 'libcrypto*.dll', 'libssl*.dll') { Get-ChildItem -LiteralPath $root -Recurse -Filter $flt -File -ErrorAction SilentlyContinue } })
-    if (-not $dlls) { Add-Sw 'OpenSSL CVEs' 'OpenSSL (bundled)' 'libcrypto / libssl DLLs' '3.4.1 / 3.5.7 / 3.6.3' 'None found' 'Not present or fixed' 'OK' '' }
     foreach ($d in $dlls) {
         $v = "$($d.VersionInfo.ProductVersion)".Trim(); if (-not $v) { $v = "$($d.VersionInfo.FileVersion)".Trim() }
         $vv = ($v -split '\s')[0]
         $st = if ($vv -match '^(3\.4\.1|3\.5\.7|3\.6\.3)$' -or $vv -match '^(3\.4\.1|3\.5\.7|3\.6\.3)\.') { if ($flag) { 'VENDOR' } else { 'TO FIX' } } else { 'OK' }
         Add-Sw 'OpenSSL CVEs' 'OpenSSL (bundled)' $d.FullName 'Reported 3.4.1 / 3.5.7 / 3.6.3' $vv 'Not 3.4.1 / 3.5.7 / 3.6.3' $st $d.FullName
     }
+    if (-not $flag) {
+        $want = @('3.5.7', '3.6.3'); if (Test-Path "$env:ProgramFiles\BeyondTrust\Resource Broker") { $want += '3.4.1' }
+        $have = @($dlls | ForEach-Object { "$($_.VersionInfo.ProductVersion) $($_.VersionInfo.FileVersion)" }) -join ' '
+        foreach ($w in $want) { if ($have -notmatch "(^|[^\d.])$([regex]::Escape($w))(?!\d)") { Add-Sw 'OpenSSL CVEs' 'OpenSSL (bundled)' "OpenSSL $w" "$w reported" 'File not found by this script' 'Not present or fixed' 'CHECK' 'The report gives no file path. Searched Program Files, Program Files (x86) and ProgramData.' } }
+    }
     # PowerShell 7
     $pw = "$env:ProgramFiles\PowerShell\7\pwsh.exe"
     if (Test-Path $pw) {
         $v = (Get-Item $pw).VersionInfo.ProductVersion -replace '\s.*$', '' -replace '-.*$', ''
-        $st = if ((ConvertTo-Ver $v) -ge (ConvertTo-Ver '7.6.9')) { 'OK' } else { 'TO FIX' }
-        Add-Sw 'QID 389145, 388978' 'PowerShell 7' 'pwsh.exe' '7.4.20 (7.4 is end of support 10-Nov-2026)' $v '7.6.9 or later (7.6 LTS)' $st $pw
+        $pv = ConvertTo-Ver $v; $min = if ($pv.Major -eq 7 -and $pv.Minor -eq 4) { '7.4.22' } elseif ($pv.Major -eq 7 -and $pv.Minor -eq 5) { '7.5.13' } else { '7.6.9' }
+        $st = if ($pv -ge (ConvertTo-Ver $min)) { 'OK' } else { 'TO FIX' }
+        Add-Sw 'QID 389145, 388978' 'PowerShell 7' 'pwsh.exe' '7.4.20 (7.4 is end of support 10-Nov-2026)' $v '7.4.22 / 7.5.13 / 7.6.9 or later' $st $pw
     }
     # Edge
     $ed = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
@@ -572,10 +577,20 @@ function Get-SoftwareState {
             Add-Sw 'QID 92183' 'VC++ redistributable' "VC++ 2015-2022 $a" $(if ($a -eq 'X64') { 'v14.26.28720.03' } else { '-' }) $r.Value '14.40.33816 or later (CVE-2024-43590)' $st ''
         }
     }
-    # QID 105234 unused accounts
-    $old = @(Get-LocalUser | Where-Object { $_.Enabled -and $_.SID.Value -notmatch '-(500|501|503|504)$' -and (-not $_.LastLogon -or $_.LastLogon -lt (Get-Date).AddDays(-90)) })
+    # QID 105234: the accounts named in the report for this server, then any other unused local account
+    # Optional file, one line per server:  SERVERNAME=account1,account2
+    $named = @{}; if (Test-Path "$CR\named_accounts.txt") { Get-Content "$CR\named_accounts.txt" | Where-Object { $_ -match '^\s*([^=\s]+)\s*=\s*(.+)$' } | ForEach-Object { $named[$Matches[1]] = @($Matches[2] -split ',' | ForEach-Object { $_.Trim() }) } }
+    $repAcc = @($named["$env:COMPUTERNAME"] | Where-Object { $_ })
+    foreach ($a in $repAcc) {
+        $u = Get-LocalUser | Where-Object { $_.Name -eq $a } | Select-Object -First 1
+        if (-not $u) { $cur = 'Not a local account on this server'; $st = 'CHECK' }
+        elseif ($u.Enabled) { $cur = "Enabled (last logon: $(if ($u.LastLogon) { $u.LastLogon.ToString('yyyy-MM-dd') } else { 'never' }))"; $st = 'DECISION' }
+        else { $cur = 'Disabled'; $st = 'OK' }
+        Add-Sw 'QID 105234' 'Local accounts' "Account $a (named in report)" 'Active, unused' $cur 'Removed, or disabled after owner confirms' $st $(if (-not $u) { 'Already removed, or it is a domain account' } else { '' })
+    }
+    $old = @(Get-LocalUser | Where-Object { $_.Enabled -and $repAcc -notcontains $_.Name -and $_.SID.Value -notmatch '-(500|501|503|504)$' -and (-not $_.LastLogon -or $_.LastLogon -lt (Get-Date).AddDays(-90)) })
     $st = if ($old) { 'DECISION' } else { 'OK' }
-    Add-Sw 'QID 105234' 'Local accounts' 'Enabled accounts not used for 90+ days' 'See report' $(if ($old) { ($old | ForEach-Object { "$($_.Name) (last: $(if ($_.LastLogon) { $_.LastLogon.ToString('yyyy-MM-dd') } else { 'never' }))" }) -join ', ' } else { 'None' }) 'Disable after owner confirms' $st ''
+    Add-Sw 'QID 105234' 'Local accounts' 'Other enabled accounts not used for 90+ days' 'Not in report' $(if ($old) { ($old | ForEach-Object { "$($_.Name) (last: $(if ($_.LastLogon) { $_.LastLogon.ToString('yyyy-MM-dd') } else { 'never' }))" }) -join ', ' } else { 'None' }) 'Disable after owner confirms' $st ''
     $rows
 }
 
