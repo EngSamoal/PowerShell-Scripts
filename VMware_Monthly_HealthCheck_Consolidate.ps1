@@ -127,12 +127,11 @@ function Import-ActionPlanOverrides {
         if (-not $row.Site -or -not $row.Issue) { continue }
         $planProp = $row.PSObject.Properties | Where-Object { ($_.Name -replace '\s','') -ieq 'actionplan' } | Select-Object -First 1
         $planText = if ($planProp) { [string]$planProp.Value } else { '' }
-        if (-not $planText -and -not $row.Status -and -not $row.Owner) { continue }
+        if (-not $planText -and -not $row.Status) { continue }
         $key = "$($row.Site)|$($row.Object)|$($row.Issue)"
         $map[$key] = [pscustomobject]@{
             ActionPlan = $planText
             Status     = [string]$row.Status
-            Owner      = [string]$row.Owner
         }
     }
     Write-Host "Loaded $($map.Count) action plan override(s) from: $Path" -ForegroundColor Cyan
@@ -509,7 +508,6 @@ function Get-SiteDashboardSummary {
                 Notes      = $_.Notes
                 ActionPlan = $(if ($planOverride) { $planOverride.ActionPlan } else { '' })
                 PlanStatus = $(if ($planOverride) { $planOverride.Status } else { '' })
-                PlanOwner  = $(if ($planOverride) { $planOverride.Owner } else { '' })
             }
         })
     if ($backupStatus -in 'Critical','Warning') {
@@ -524,7 +522,6 @@ function Get-SiteDashboardSummary {
             Notes      = $backupDetail.Notes
             ActionPlan = $(if ($backupPlanOverride) { $backupPlanOverride.ActionPlan } else { '' })
             PlanStatus = $(if ($backupPlanOverride) { $backupPlanOverride.Status } else { '' })
-            PlanOwner  = $(if ($backupPlanOverride) { $backupPlanOverride.Owner } else { '' })
         }) + $ActionItems
     }
 
@@ -806,7 +803,7 @@ function Write-DashboardHtml {
             <div class="ac-title">$(ConvertTo-HtmlSafe $_.Item): $(ConvertTo-HtmlSafe $_.Value)</div>
             <div class="ac-sub">$(ConvertTo-HtmlSafe $_.Object)$(if ($_.Cluster) { " &middot; $(ConvertTo-HtmlSafe $_.Cluster)" })</div>
 $(if ($_.Notes) { "            <div class=`"ac-notes`">$(ConvertTo-HtmlSafe $_.Notes)</div>" })
-$(if ($_.ActionPlan) { "            <div class=`"ac-plan`"><strong>Action Plan:</strong> $(ConvertTo-HtmlSafe $_.ActionPlan)$(if ($_.PlanOwner) { " (Owner: $(ConvertTo-HtmlSafe $_.PlanOwner))" })</div>" })
+$(if ($_.ActionPlan) { "            <div class=`"ac-plan`"><strong>Action Plan:</strong> $(ConvertTo-HtmlSafe $_.ActionPlan)</div>" })
           </div>
 "@
             }) -join "`n"
