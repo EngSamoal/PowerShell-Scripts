@@ -87,7 +87,7 @@ param(
         'SEVEN Tabuk'   = @{ Appliance = 'Cohesity'; Schedule = '2:00 AM'; Retention = '15 Day - 4 Weeks - 1 Month'; Status = 'Healthy' }
         'SEVEN ABHA'    = @{ Appliance = 'Cohesity'; Schedule = '2:00 AM'; Retention = '15 Day - 4 Weeks - 1 Month'; Status = 'Healthy' }
         'SEVEN ALhamra' = @{ Status = 'Manual/External Required'; Notes = 'Site recently handed over - backup management not yet handed over to this team.' }
-        'SceneCinema'   = @{ Status = 'Manual/External Required'; Notes = 'As per Yousef request to exclude the backup risks associated from weekly backup report for AJW and STR sites because no production servers on sites.' }
+        'SceneCinema'   = @{ Status = 'Manual/External Required'; Label = 'No production servers for AJW and STR yet.' }
         'Golf'          = @{ Status = 'Manual/External Required'; Notes = 'Newly onboarded site - backup management not yet handed over to this team.' }
     },
 
@@ -1166,11 +1166,16 @@ $(if ($_.ActionPlan) { "            <div class=`"ac-plan`"><strong>Action Plan:<
             # Critical (e.g. a newly handed-over site whose backup management isn't ours yet) -
             # distinct from "no data supplied at all" below, since there IS a specific reason to show.
             $bi = $s.BackupDetail
+            # -BackupInfo can set 'Label' (short, shown as the whole pill - no separate reason line
+            # below it) instead of/alongside 'Notes' (always shown as a longer reason paragraph
+            # under the generic 'Manual/External Required' pill) when a one-line reason is all
+            # that's wanted.
             $reasonText = if ($bi.Notes) { $bi.Notes } else { 'Manual/External Required' }
+            $pillText = if ($bi.Label) { $bi.Label } else { 'Manual/External Required' }
 @"
       <div class="center-callout">
-        $(Get-StatusPillHtml -Status 'Manual/External Required' -Text 'Manual/External Required')
-        <p style="color:#999;font-size:13px;margin:12px 0 0">$(ConvertTo-HtmlSafe $reasonText)</p>
+        $(Get-StatusPillHtml -Status 'Manual/External Required' -Text $pillText)
+$(if (-not $bi.Label) { "        <p style=`"color:#999;font-size:13px;margin:12px 0 0`">$(ConvertTo-HtmlSafe $reasonText)</p>" })
       </div>
       <div class="backup-flag warn">Pending</div>
 "@
