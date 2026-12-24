@@ -22,6 +22,12 @@
       Observed  - the account was seen active (process, logon), but the consuming application may be unknown
       Possible  - the name appears in a file or is not qualified; a person must confirm it
 
+    Two sets of reports are written:
+      LocalAccountDependency_*          - CONFIDENTIAL: real account names, with a Fake Name column (the key)
+      LocalAccountDependency_*_SHARE    - fake names only (A, B, C ...), for sending to others
+    The SHARE set still shows server names, IP addresses, application names and the owner contact.
+    Fake names are assigned per run, so assess all servers in one run and share files from that run.
+
     The script never declares an account safe to remove. That needs the owner's confirmation.
 
 .PARAMETER ComputerName
@@ -56,7 +62,7 @@ param(
     [string]$OutputPath
 )
 
-$ScriptBuild = '2026-12-24-01'
+$ScriptBuild = '2026-12-24-02'
 Write-Host "Get-LocalAccountDependency-ReadOnly.ps1 - build $ScriptBuild" -ForegroundColor Magenta
 Write-Host 'READ-ONLY: nothing is changed on the assessed servers.' -ForegroundColor Yellow
 
@@ -411,6 +417,43 @@ $servers  = @($records | Where-Object { $_.Rec -eq 'Server' })
 $accounts = @($records | Where-Object { $_.Rec -eq 'Account' })
 $evidence = @($records | Where-Object { $_.Rec -eq 'Evidence' })
 $coverage = @($records | Where-Object { $_.Rec -eq 'Coverage' })
+
+# ---------------------------------------------------------------- Fake names: A..Z, AA, AB ...
+function Get-FakeName([int]$n) { $t = ''; do { $t = [string][char](65 + $n % 26) + $t; $n = [math]::Floor($n / 26) - 1 } while ($n -ge 0); $t }
+$fake = @{}; $i = 0
+# Domain accounts and the person running the script are real names too, so they also get one
+foreach ($n in @(@($accounts | ForEach-Object { $_.Account }) + @($evidence | ForEach-Object { $_.Account }) + @($servers | ForEach-Object { $_.RunAs }) | Where-Object { $_ })) {
+    if (-not $fake.ContainsKey($n)) { $fake[$n] = Get-FakeName $i; $i++ }
+}
+$maskMap = @{}
+foreach ($n in @($fake.Keys)) { $maskMap[$n] = $fake[$n] }
+foreach ($n in @($fake.Keys | Sort-Object)) {
+    # CORP\name and name@corp may also appear in text without the domain
+    $short = $(if ($n -match '^[^\\]+\\(.+)$') { $Matches[1] } elseif ($n -match '^([^@]+)@') { $Matches[1] } else { '' })
+    if ($short -and -not $maskMap.ContainsKey($short)) { $maskMap[$short] = $fake[$n] }
+}
+# Longest first. Names of 3+ characters are hidden even inside longer words (svc_app in svc_app_prod).
+$maskPattern = @($maskMap.Keys | Sort-Object { $_.Length } -Descending | ForEach-Object {
+    $e = [regex]::Escape($_)
+    if ($_.Length -lt 3) { "(?<!\w)$e(?!\w)" } elseif ($_ -in 'Administrator','Guest') { "$e(?!s)" } else { $e }
+}) -join '|'
+function Hide-Names([string]$Text) {
+    if (-not $maskPattern -or -not $Text) { return $Text }
+    [regex]::Replace($Text, $maskPattern, [Text.RegularExpressions.MatchEvaluator]{ param($m) '[' + $maskMap[$m.Value] + ']' }, 'IgnoreCase')
+}
+function ConvertTo-Shared($Rows) {
+    $textCols = 'Group Membership','Associated Application/Service','Evidence / Verification Method','Item','Application','State','Detail','RunAs'
+    foreach ($row in @($Rows)) {
+        $o = [ordered]@{}
+        foreach ($c in $row.PSObject.Properties) {
+            if ($c.Name -in 'Local Account','Account') { continue }   # Fake Name stays in its place
+            if ($c.Name -eq 'Description') { $o[$c.Name] = $(if ($c.Value) { '[hidden in shared copy]' } else { '' }) }
+            elseif ($c.Name -in $textCols) { $o[$c.Name] = Hide-Names $c.Value }
+            else { $o[$c.Name] = $c.Value }
+        }
+        [pscustomobject]$o
+    }
+}
 $Pending  = "To be confirmed - $OwnerContact"
 
 $risk = @{
@@ -435,7 +478,7 @@ $assessment = New-Object System.Collections.Generic.List[object]
 $summary    = New-Object System.Collections.Generic.List[object]
 function Add-Row($Server, $Account, $Status, $Groups, $Admin, $E, $RiskText, $Action) {
     $assessment.Add([pscustomobject][ordered]@{
-        'Server Name' = $Server; 'Local Account' = $Account; 'Account Status' = $Status; 'Group Membership' = $Groups; 'Administrator' = $Admin
+        'Server Name' = $Server; 'Local Account' = $Account; 'Fake Name' = $fake[$Account]; 'Account Status' = $Status; 'Group Membership' = $Groups; 'Administrator' = $Admin
         'Associated Application/Service' = $E.App; 'Dependency Type' = $E.Type; 'Evidence Strength' = $E.Strength; 'Evidence / Verification Method' = $E.Text
         'Application or Service Owner' = $Pending; 'Risk / Impact' = $RiskText; 'Recommended Action' = $Action; 'Owner Confirmation' = 'Pending' })
 }
@@ -457,7 +500,7 @@ foreach ($a in $accounts) {
     elseif ($rid -lt 1000) { $result = 'BUILT-IN ACCOUNT - no dependency found'; $action = 'Windows built-in: cannot be deleted. Handle under the server security baseline.' }
     else { $result = 'NO DEPENDENCY FOUND - NOT CONFIRMED UNUSED'; $action = 'Keep until the owner confirms in writing and the open checks are closed. Then consider for remediation.' }
 
-    $summary.Add([pscustomobject][ordered]@{ 'Server Name'=$a.Server; 'Local Account'=$a.Account; 'Account Status'=$status; 'Administrator'=$a.IsAdmin; 'Result'=$result
+    $summary.Add([pscustomobject][ordered]@{ 'Server Name'=$a.Server; 'Local Account'=$a.Account; 'Fake Name'=$fake[$a.Account]; 'Account Status'=$status; 'Administrator'=$a.IsAdmin; 'Result'=$result
         'Verified'=$ver.Count; 'Observed'=$obs.Count; 'Possible'=$pos.Count; 'Last Logon'=$(if ($a.LastLogon) { $a.LastLogon } else { 'None recorded' }); 'Password Last Set'=$(if ($a.PasswordLastSet) { $a.PasswordLastSet } else { 'None recorded' }); 'Description'=$a.Description; 'Open Checks'=($gaps -join '; ') })
 
     if ($ev.Count) {
@@ -474,10 +517,6 @@ foreach ($e in @($evidence | Where-Object { $_.Scope -eq 'LocalMissing' })) {
 
 # ---------------------------------------------------------------- Report
 $base = Join-Path $OutputPath ("LocalAccountDependency_{0}" -f (Get-Date -Format 'yyyyMMdd_HHmmss'))
-$assessment | Export-Csv "$($base)_Assessment.csv" -NoTypeInformation -Encoding UTF8
-$evidence | Select-Object Server,Scope,Account,Type,Item,Application,State,Strength,Detail,Source | Export-Csv "$($base)_Evidence.csv" -NoTypeInformation -Encoding UTF8
-$coverage | Select-Object Server,Check,Status,Detail | Export-Csv "$($base)_Coverage.csv" -NoTypeInformation -Encoding UTF8
-
 function ConvertTo-Table($Rows) {
     $Rows = @($Rows); if (-not $Rows.Count) { return '<p>No rows.</p>' }
     $cols = @($Rows[0].PSObject.Properties.Name)
@@ -495,6 +534,10 @@ function ConvertTo-Table($Rows) {
     [void]$sb.Append('</table></div>'); $sb.ToString()
 }
 $failed = @($coverage | Where-Object { $_.Status -eq 'Failed' }).Count
+function Write-Report($Base, $Note, $Srv, $Sum, $Asm, $Evi, $Cov) {
+@($Asm) | Export-Csv "$($Base)_Assessment.csv" -NoTypeInformation -Encoding UTF8
+@($Evi) | Export-Csv "$($Base)_Evidence.csv" -NoTypeInformation -Encoding UTF8
+@($Cov) | Export-Csv "$($Base)_Coverage.csv" -NoTypeInformation -Encoding UTF8
 $html = @"
 <!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Local Account Dependency Assessment</title><style>
 body{font:14px/1.45 "Segoe UI",Arial,sans-serif;color:#1c2733;margin:24px}h1{font-size:22px;margin:0 0 4px}h2{font-size:17px;margin:28px 0 8px}
@@ -502,16 +545,24 @@ body{font:14px/1.45 "Segoe UI",Arial,sans-serif;color:#1c2733;margin:24px}h1{fon
 th{background:#1f3a56;color:#fff}.r{background:#fbe3e1}.a{background:#fdf1d3}.n{border:1px solid #c98a00;background:#fdf1d3;padding:10px 12px}
 @media print{@page{size:A3 landscape}body{margin:0;font-size:11px}.w{overflow:visible}td{overflow-wrap:anywhere}}</style></head><body>
 <h1>Local Account Dependency Assessment</h1><p>Generated $(Get-Date -Format 'yyyy-MM-dd HH:mm'), script build $ScriptBuild. Read-only.</p>
+<p><b>$Note</b></p>
 <p class="n"><b>Not a final confirmation.</b> No account is approved for change. Ownership and dependencies must be confirmed by $([Net.WebUtility]::HtmlEncode($OwnerContact)). Failed checks: $failed.</p>
-<h2>Servers</h2>$(ConvertTo-Table @($servers | Select-Object Server,OS,Domain,LastBoot,Collected,RunAs))
-<h2>Result per account</h2>$(ConvertTo-Table $summary.ToArray())
-<h2>Assessment</h2><p>Verified: configured identity. Observed: seen active. Possible: name match that a person must confirm.</p>$(ConvertTo-Table $assessment.ToArray())
-<h2>What was and was not checked</h2>$(ConvertTo-Table @($coverage | Select-Object Server,Check,Status,Detail))
+<h2>Servers</h2>$(ConvertTo-Table $Srv)
+<h2>Result per account</h2>$(ConvertTo-Table $Sum)
+<h2>Assessment</h2><p>Verified: configured identity. Observed: seen active. Possible: name match that a person must confirm.</p>$(ConvertTo-Table $Asm)
+<h2>What was and was not checked</h2>$(ConvertTo-Table $Cov)
 </body></html>
 "@
-[IO.File]::WriteAllText("$base.html", $html, (New-Object Text.UTF8Encoding($false)))
+[IO.File]::WriteAllText("$Base.html", $html, (New-Object Text.UTF8Encoding($false)))
+}
+$srvRows = @($servers | Select-Object Server,OS,Domain,LastBoot,Collected,RunAs)
+$eviRows = @($evidence | Select-Object Server,Scope,Account,@{n='Fake Name';e={ $fake[$_.Account] }},Type,Item,Application,State,Strength,Detail,Source)
+$covRows = @($coverage | Select-Object Server,Check,Status,Detail)
+Write-Report $base 'CONFIDENTIAL: contains real account names and the key to the fake names. Do not share.' $srvRows $summary.ToArray() $assessment.ToArray() $eviRows $covRows
+Write-Report "$($base)_SHARE" 'Shared copy: account names are replaced with fake names.' @(ConvertTo-Shared $srvRows) @(ConvertTo-Shared $summary.ToArray()) @(ConvertTo-Shared $assessment.ToArray()) @(ConvertTo-Shared $eviRows) @(ConvertTo-Shared $covRows)
 
-$summary | Format-Table 'Server Name','Local Account','Account Status','Administrator','Result' -AutoSize | Out-String -Width 200 | Write-Host
+$summary | Format-Table 'Server Name','Local Account','Fake Name','Account Status','Administrator','Result' -AutoSize | Out-String -Width 200 | Write-Host
 foreach ($c in @($coverage | Where-Object { $_.Status -in 'Failed','Partial' })) { Write-Host ("{0} {1}: {2} - {3}" -f $c.Status.ToUpper(), $c.Server, $c.Check, $c.Detail) -ForegroundColor Yellow }
-Write-Host "Report: $base.html" -ForegroundColor Green
-Write-Host "Also:   ..._Assessment.csv, ..._Evidence.csv, ..._Coverage.csv" -ForegroundColor Green
+Write-Host "CONFIDENTIAL (real names + key): $base.html" -ForegroundColor Red
+Write-Host "TO SHARE (fake names only):      $($base)_SHARE.html" -ForegroundColor Green
+Write-Host 'Each set also has _Assessment.csv, _Evidence.csv and _Coverage.csv.' -ForegroundColor Green
