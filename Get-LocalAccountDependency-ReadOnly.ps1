@@ -62,7 +62,7 @@ param(
     [string]$OutputPath
 )
 
-$ScriptBuild = '2026-12-24-03'
+$ScriptBuild = '2026-12-24-04'
 Write-Host "Get-LocalAccountDependency-ReadOnly.ps1 - build $ScriptBuild" -ForegroundColor Magenta
 Write-Host 'READ-ONLY: nothing is changed on the assessed servers.' -ForegroundColor Yellow
 
@@ -422,9 +422,11 @@ $coverage = @($records | Where-Object { $_.Rec -eq 'Coverage' })
 
 # ---------------------------------------------------------------- Fake names: A..Z, AA, AB ...
 function Get-FakeName([int]$n) { $t = ''; do { $t = [string][char](65 + $n % 26) + $t; $n = [math]::Floor($n / 26) - 1 } while ($n -ge 0); $t }
+# SERVER\name is the local account itself, so it must get the same fake name as that account
+function Get-RunAsName($Srv) { $pre = "$($Srv.Server)\"; if ($Srv.RunAs -and $Srv.RunAs.StartsWith($pre, [StringComparison]::OrdinalIgnoreCase)) { $Srv.RunAs.Substring($pre.Length) } else { $Srv.RunAs } }
 $fake = @{}; $i = 0
 # Domain accounts and the person running the script are real names too, so they also get one
-foreach ($n in @(@($accounts | ForEach-Object { $_.Account }) + @($evidence | ForEach-Object { $_.Account }) + @($servers | ForEach-Object { $_.RunAs }) | Where-Object { $_ })) {
+foreach ($n in @(@($accounts | ForEach-Object { $_.Account }) + @($evidence | ForEach-Object { $_.Account }) + @($servers | ForEach-Object { Get-RunAsName $_ }) | Where-Object { $_ })) {
     if (-not $fake.ContainsKey($n)) { $fake[$n] = Get-FakeName $i; $i++ }
 }
 $maskMap = @{}
@@ -437,11 +439,15 @@ foreach ($n in @($fake.Keys | Sort-Object)) {
 # Longest first. Names of 3+ characters are hidden even inside longer words (svc_app in svc_app_prod).
 $maskPattern = @($maskMap.Keys | Sort-Object { $_.Length } -Descending | ForEach-Object {
     $e = [regex]::Escape($_)
-    if ($_.Length -lt 3) { "(?<!\w)$e(?!\w)" } elseif ($_ -in 'Administrator','Guest') { "$e(?!s)" } else { $e }
+    if ($_.Length -lt 3) { "(?<!\w)$e(?!\w)" } else { $e }
 }) -join '|'
+# Ordinary Windows words are left whole: "[A]istrators" would give away an account called Admin.
+# A word that is itself an account name is not on this list and is still replaced.
+$plainWords = @('Remote Desktop Users','Backup Operators','Administrators','Administrative','Administration','Administrator','Operators','Operator','Users','User','Guests','Guest','Backup','Services','Service','Server','System') | Where-Object { -not $maskMap.ContainsKey($_) }
+if ($maskPattern) { $maskPattern = "(?<keep>(?<!\w)(?:$($plainWords -join '|'))(?!\w))|(?:$maskPattern)" }
 function Hide-Names([string]$Text) {
     if (-not $maskPattern -or -not $Text) { return $Text }
-    [regex]::Replace($Text, $maskPattern, [Text.RegularExpressions.MatchEvaluator]{ param($m) '[' + $maskMap[$m.Value] + ']' }, 'IgnoreCase')
+    [regex]::Replace($Text, $maskPattern, [Text.RegularExpressions.MatchEvaluator]{ param($m) if ($m.Groups['keep'].Success) { $m.Value } else { '[' + $maskMap[$m.Value] + ']' } }, 'IgnoreCase')
 }
 function ConvertTo-Shared($Rows) {
     $textCols = 'Group Membership','Associated Application/Service','Evidence / Verification Method','Item','Application','State','Detail','RunAs'
