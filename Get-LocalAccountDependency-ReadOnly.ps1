@@ -62,7 +62,7 @@ param(
     [string]$OutputPath
 )
 
-$ScriptBuild = '2026-12-24-02'
+$ScriptBuild = '2026-12-24-03'
 Write-Host "Get-LocalAccountDependency-ReadOnly.ps1 - build $ScriptBuild" -ForegroundColor Magenta
 Write-Host 'READ-ONLY: nothing is changed on the assessed servers.' -ForegroundColor Yellow
 
@@ -297,12 +297,14 @@ $Collector = {
         Cover 'Automatic logon' 'Complete' 'Winlogon settings read.'
     } catch { Cover 'Automatic logon' 'Failed' $_.Exception.Message }
     try {
-        foreach ($sh in @(Get-SmbShare -Special $false -ErrorAction Stop)) {
+        # Filtered here because Get-SmbShare -Special $false raises an error when there are no such shares
+        $shares = @(Get-SmbShare -ErrorAction Stop | Where-Object { -not $_.Special })
+        foreach ($sh in $shares) {
             foreach ($ac in @(Get-SmbShareAccess -Name $sh.Name -ErrorAction Stop)) {
                 if ((Resolve-Id $ac.AccountName).Scope -like 'Local*') { Evidence $ac.AccountName 'SMB share permission' $sh.Name 'File sharing' "$($ac.AccessControlType) $($ac.AccessRight)" "Path: $($sh.Path)" 'Get-SmbShareAccess' }
             }
         }
-        Cover 'SMB shares' 'Complete' 'Share permissions only, not NTFS.'
+        Cover 'SMB shares' 'Complete' "$($shares.Count) share(s), not counting administrative shares. Share permissions only, not NTFS."
     } catch { Cover 'SMB shares' 'Failed' $_.Exception.Message }
 
     # --- Security log
