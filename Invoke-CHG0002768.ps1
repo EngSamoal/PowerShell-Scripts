@@ -168,7 +168,7 @@ QID105171|SYS|A|REG|HKU\.DEFAULT\Software\Microsoft\Windows\CurrentVersion\Polic
 10087|SYS|A|REG|P\W32Time\TimeProviders\NtpClient|Enabled|DWord|1|eq:1|Not Configured|'Enable Windows NTP Client' setting
 10098|SYS|A|REG|P\InputPersonalization|AllowInputPersonalization|DWord|0|eq:0|Not Configured|'Allow Input Personalization' / 'Allow users to enable online speech rec...
 10348|SYS|A|REG|P\Windows\DataCollection|DoNotShowFeedbackNotifications|DWord|1|eq:1|Not Configured|'Do not show feedback notifications' setting
-23206|SYS|A|REG|P\Windows\DataCollection|AllowTelemetry|DWord|1|in:0,1|Key Not Found|'Allow Diagnostic Data' setting
+23206|SYS|A|REG|P\Windows\DataCollection|AllowTelemetry|DWord|0|eq:0|Key Not Found|'Allow Diagnostic Data' setting
 10377|SYS|A|REG|P\Biometrics\FacialFeatures|EnhancedAntiSpoofing|DWord|1|eq:1|Not Configured|'Use enhanced anti-spoofing when available' setting
 11034|SYS|A|REG|P\Windows\Device Metadata|PreventDeviceMetadataFromNetwork|DWord|1|eq:1|Not Configured|Prevent automatic download of applications associated with device metada...
 11193|SYS|A|REG|P\Windows\System|EnableCdp|DWord|0|eq:0|Not Configured|'Continue experiences on this device' setting
