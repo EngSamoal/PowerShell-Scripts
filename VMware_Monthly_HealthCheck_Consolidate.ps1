@@ -52,7 +52,7 @@ param(
         'SEVEN Tabuk'   = @{ Appliance = 'Cohesity'; Schedule = '2:00 AM'; Retention = '15 Day - 4 Weeks - 1 Month'; Status = 'Healthy' }
         'SEVEN ABHA'    = @{ Appliance = 'Cohesity'; Schedule = '2:00 AM'; Retention = '15 Day - 4 Weeks - 1 Month'; Status = 'Healthy' }
         'SEVEN ALhamra' = @{ Status = 'Manual/External Required'; Notes = 'Site recently handed over - backup management not yet handed over to this team.' }
-        'SceneCinema'   = @{ Status = 'Manual/External Required'; Label = 'No production servers for AJW and STR yet.' }
+        'SceneCinema'   = @{ Status = 'Manual/External Required'; Hidden = $true }
         'Golf'          = @{ Status = 'Manual/External Required'; Notes = 'Newly onboarded site - backup management not yet handed over to this team.' }
     },
 
@@ -732,7 +732,7 @@ function Write-DashboardHtml {
           <tr><td>Storage Type</td><td>$(ConvertTo-HtmlSafe $s.StorageLabel)</td></tr>
           <tr><td>vSphere DRS / HA</td><td>$(if ($s.DrsOn) {'ON'} else {'<span style="color:#c62828">OFF</span>'}) / $(if ($s.HaOn) {'ON'} else {'<span style="color:#c62828">OFF</span>'})</td></tr>
           <tr><td>CPU / Mem / Storage</td><td>$cpuText / $memText / $stgText</td></tr>
-          <tr><td>Backup Configured</td><td>$(if ($s.BackupSupplied) {'Yes'} else {'No'})</td></tr>
+          <tr><td>Backup Configured</td><td>$(if ($s.BackupSupplied -and -not ($s.BackupDetail.Hidden -eq $true)) {'Yes'} else {'No'})</td></tr>
           <tr><td>Compliance</td><td style="color:$complianceColor">$complianceText</td></tr>
           <tr><td>Alarms / Host Outages (Period)</td><td>$ovPeriodText</td></tr>
         </table>
@@ -861,6 +861,19 @@ $(if (-not $bi.Label) { "        <p style=`"color:#999;font-size:13px;margin:12p
         $(Get-StatusPillHtml -Status 'Manual/External Required' -Text 'Manual/External Required')
         <p style="color:#999;font-size:13px;margin:12px 0 0">Not supplied for this run - pass -BackupInfo to include backup device/solution status here.</p>
       </div>
+"@
+        }
+
+        # -BackupInfo can set 'Hidden' to drop the Backup & Disaster Recovery panel from this
+        # site's page entirely (e.g. a site where backup tracking doesn't apply at all), rather
+        # than showing a pill/reason for it.
+        $backupPanelHidden = $s.BackupSupplied -and ($s.BackupDetail.Hidden -eq $true)
+        $backupPanelHtml = if ($backupPanelHidden) { '' } else {
+@"
+          <div class="panel" style="border-top-color:#6D4C41">
+            <h3><span class="n" style="background:#6D4C41">&#9729;&#65039;</span>Backup &amp; Disaster Recovery</h3>
+$backupBody
+          </div>
 "@
         }
 
@@ -1003,10 +1016,7 @@ $periodBody
             </div>
           </div>
 
-          <div class="panel" style="border-top-color:#6D4C41">
-            <h3><span class="n" style="background:#6D4C41">&#9729;&#65039;</span>Backup &amp; Disaster Recovery</h3>
-$backupBody
-          </div>
+$backupPanelHtml
         </div>
 
         <div class="panel" style="border-top-color:#e6a100">
