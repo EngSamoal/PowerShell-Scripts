@@ -381,10 +381,16 @@ foreach ($VC in $Connections) {
 
             # Syslog
             Invoke-SafeCheck -CheckName 'Syslog config' -VCenter $VCName -Site $Site -ObjectName $HName -Script {
-                $syslog = Get-VMHostSysLogServer -Server $VC -VMHost $VMHost
-                $configured = -not [string]::IsNullOrWhiteSpace($syslog.Host)
+                # Get-VMHostSysLogServer can wrongly report "Not configured" even though vCenter's own
+                # Advanced System Settings shows Syslog.global.logHost populated (seen with multiple or
+                # non-standard remote host entries it fails to parse) - read that setting directly
+                # instead, since it's exactly what the vCenter UI shows under Configure > System >
+                # Advanced System Settings.
+                $syslogSetting = Get-AdvancedSetting -Server $VC -Entity $VMHost -Name 'Syslog.global.logHost' -ErrorAction Stop
+                $syslogValue = $syslogSetting.Value
+                $configured = -not [string]::IsNullOrWhiteSpace($syslogValue)
                 New-Finding -Site $Site -VCenter $VCName -Area 'Security' -Cluster $ClusterName -Object $HName `
-                    -Item 'Syslog' -Value $(if ($configured) { "$($syslog.Host):$($syslog.Port)" } else { 'Not configured' }) `
+                    -Item 'Syslog' -Value $(if ($configured) { $syslogValue } else { 'Not configured' }) `
                     -Status $(if ($configured) {'Healthy'} else {'Warning'})
             }
 
