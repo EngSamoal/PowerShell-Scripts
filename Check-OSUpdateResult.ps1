@@ -34,20 +34,15 @@ try {
     $kbTxt = 'Not found'; if ($kbs.Count) { $kbTxt = $kbs -join ', ' }
     $oldVer = 'Not found'; $oldDate = 'Not found'
     if ($old) { $oldVer = "$($cv.CurrentBuild).$($old.Rev)"; $oldDate = $old.Time.ToString($fmt, $ci) }
-    # One single string with line breaks, so Intune receives it as one result
+    # Must stay on ONE line: Intune keeps only the last line of the output
     Write-Output (@(
-        "Last restart: $($boot.ToString($fmt, $ci))"
-        "Restarted after OS update: $done"
-        "----------------------------------------"
-        "Old OS version: $oldVer"
-        "Old OS installed on: $oldDate"
-        "----------------------------------------"
-        "Current OS version: $newTxt"
-        "Current OS installed on: $inst"
-        "----------------------------------------"
-        "Installed OS updates (KBs): $kbTxt"
-    ) -join "`r`n")
+        "1) Last restart: $($boot.ToString($fmt, $ci))"
+        "2) Restarted after OS update: $done"
+        "3) Old OS version: $oldVer (installed $oldDate)"
+        "4) Current OS version: $newTxt (installed $inst)"
+        "5) Installed OS updates (KBs): $kbTxt"
+    ) -join '  |  ')
 } catch {
-    Write-Output ("Failed: " + $_.Exception.Message)
+    Write-Output ("Failed: " + ($_.Exception.Message -replace '\s+', ' '))
 }
 exit 0
