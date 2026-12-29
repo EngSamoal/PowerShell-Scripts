@@ -393,6 +393,16 @@ foreach ($VC in $Connections) {
                     -Status $(if ($configured) {'Healthy'} else {'Warning'})
             }
 
+            # Syslog log directory (local/persistent storage path for log files on the host)
+            Invoke-SafeCheck -CheckName 'Syslog log directory' -VCenter $VCName -Site $Site -ObjectName $HName -Script {
+                $logDirSetting = Get-AdvancedSetting -Server $VC -Entity $VMHost -Name 'Syslog.global.logDir' -ErrorAction Stop
+                $logDirValue = $logDirSetting.Value
+                $configured = -not [string]::IsNullOrWhiteSpace($logDirValue)
+                New-Finding -Site $Site -VCenter $VCName -Area 'Security' -Cluster $ClusterName -Object $HName `
+                    -Item 'Syslog Log Directory' -Value $(if ($configured) { $logDirValue } else { 'Not configured' }) `
+                    -Status $(if ($configured) {'Healthy'} else {'Warning'})
+            }
+
             # Physical NICs / redundancy
             Invoke-SafeCheck -CheckName 'Physical NICs' -VCenter $VCName -Site $Site -ObjectName $HName -Script {
                 $pnics = @(Get-VMHostNetworkAdapter -Server $VC -VMHost $VMHost -Physical)

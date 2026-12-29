@@ -504,10 +504,26 @@ foreach ($VC in $Connections) {
 
             # Syslog
             Invoke-SafeCheck -CheckName 'Syslog config' -VCenter $VCName -Site $Site -ObjectName $HName -Script {
-                $syslog = Get-VMHostSysLogServer -Server $VC -VMHost $VMHost
-                $configured = -not [string]::IsNullOrWhiteSpace($syslog.Host)
+                # Get-VMHostSysLogServer can wrongly report "Not configured" even though vCenter's own
+                # Advanced System Settings shows Syslog.global.logHost populated (seen with multiple or
+                # non-standard remote host entries it fails to parse) - read that setting directly
+                # instead, since it's exactly what the vCenter UI shows under Configure > System >
+                # Advanced System Settings.
+                $syslogSetting = Get-AdvancedSetting -Server $VC -Entity $VMHost -Name 'Syslog.global.logHost' -ErrorAction Stop
+                $syslogValue = $syslogSetting.Value
+                $configured = -not [string]::IsNullOrWhiteSpace($syslogValue)
                 New-Finding -Site $Site -VCenter $VCName -Area 'Security' -Cluster $ClusterName -Object $HName `
-                    -Item 'Syslog' -Value $(if ($configured) { "$($syslog.Host):$($syslog.Port)" } else { 'Not configured' }) `
+                    -Item 'Syslog' -Value $(if ($configured) { $syslogValue } else { 'Not configured' }) `
+                    -Status $(if ($configured) {'Healthy'} else {'Warning'})
+            }
+
+            # Syslog log directory (local/persistent storage path for log files on the host)
+            Invoke-SafeCheck -CheckName 'Syslog log directory' -VCenter $VCName -Site $Site -ObjectName $HName -Script {
+                $logDirSetting = Get-AdvancedSetting -Server $VC -Entity $VMHost -Name 'Syslog.global.logDir' -ErrorAction Stop
+                $logDirValue = $logDirSetting.Value
+                $configured = -not [string]::IsNullOrWhiteSpace($logDirValue)
+                New-Finding -Site $Site -VCenter $VCName -Area 'Security' -Cluster $ClusterName -Object $HName `
+                    -Item 'Syslog Log Directory' -Value $(if ($configured) { $logDirValue } else { 'Not configured' }) `
                     -Status $(if ($configured) {'Healthy'} else {'Warning'})
             }
 
@@ -813,6 +829,7 @@ function Get-SiteDashboardSummary {
     $secureBootRows = @($SiteFindings | Where-Object { $_.Item -eq 'Secure Boot' })
     $localAcctRows  = @($SiteFindings | Where-Object { $_.Item -eq 'Local Accounts' })
     $syslogRows     = @($SiteFindings | Where-Object { $_.Item -eq 'Syslog' })
+    $logDirRows     = @($SiteFindings | Where-Object { $_.Item -eq 'Syslog Log Directory' })
 
     $sbWorst = if ($secureBootRows.Count -gt 0) { Get-WorstStatus ($secureBootRows | Select-Object -ExpandProperty Status) } else { 'Unable to Check' }
     $sbBad   = @($secureBootRows | Where-Object { $_.Status -ne 'Healthy' }).Count
@@ -825,6 +842,10 @@ function Get-SiteDashboardSummary {
     $syslogWorst = if ($syslogRows.Count -gt 0) { Get-WorstStatus ($syslogRows | Select-Object -ExpandProperty Status) } else { 'Unable to Check' }
     $syslogBad   = @($syslogRows | Where-Object { $_.Status -ne 'Healthy' }).Count
     $syslogText  = if ($syslogRows.Count -eq 0) { 'n/a' } elseif ($syslogWorst -eq 'Healthy') { 'Configured on all hosts' } else { "Not configured on $syslogBad host(s)" }
+
+    $logDirWorst = if ($logDirRows.Count -gt 0) { Get-WorstStatus ($logDirRows | Select-Object -ExpandProperty Status) } else { 'Unable to Check' }
+    $logDirBad   = @($logDirRows | Where-Object { $_.Status -ne 'Healthy' }).Count
+    $logDirText  = if ($logDirRows.Count -eq 0) { 'n/a' } elseif ($logDirWorst -eq 'Healthy') { 'Configured on all hosts' } else { "Not configured on $logDirBad host(s)" }
 
     # Backup & DR - whether -BackupInfo was supplied for this site; the detail itself (appliance,
     # schedule, retention, status) comes straight from that parameter, never fabricated. A
@@ -947,6 +968,8 @@ function Get-SiteDashboardSummary {
         LocalAcctText     = $acctText
         SyslogStatus      = $syslogWorst
         SyslogText        = $syslogText
+        LogDirStatus      = $logDirWorst
+        LogDirText        = $logDirText
         BackupSupplied    = $backupSupplied
         BackupDetail      = $backupDetail
         ActionItems       = $ActionItems
@@ -1280,6 +1303,7 @@ $osRows
               <div class="mini-stat $(Get-MiniStatVariant $s.SecureBootStatus)"><span class="mi-icon">&#128737;&#65039;</span><span class="mi-val" style="font-size:14px">$(ConvertTo-HtmlSafe $s.SecureBootText)</span><span class="mi-label">Secure Boot</span></div>
               <div class="mini-stat $(Get-MiniStatVariant $s.LocalAcctStatus)"><span class="mi-icon">&#128100;</span><span class="mi-val" style="font-size:13px">$(ConvertTo-HtmlSafe $s.LocalAcctText)</span><span class="mi-label">Local ESXi Users</span></div>
               <div class="mini-stat $(Get-MiniStatVariant $s.SyslogStatus)"><span class="mi-icon">&#128221;</span><span class="mi-val" style="font-size:13px">$(ConvertTo-HtmlSafe $s.SyslogText)</span><span class="mi-label">Syslog Configured</span></div>
+              <div class="mini-stat $(Get-MiniStatVariant $s.LogDirStatus)"><span class="mi-icon">&#128193;</span><span class="mi-val" style="font-size:13px">$(ConvertTo-HtmlSafe $s.LogDirText)</span><span class="mi-label">Syslog Log Directory</span></div>
             </div>
           </div>
 

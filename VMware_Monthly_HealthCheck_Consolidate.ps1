@@ -459,6 +459,7 @@ function Get-SiteDashboardSummary {
     $secureBootRows = @($SiteFindings | Where-Object { $_.Item -eq 'Secure Boot' })
     $localAcctRows  = @($SiteFindings | Where-Object { $_.Item -eq 'Local Accounts' })
     $syslogRows     = @($SiteFindings | Where-Object { $_.Item -eq 'Syslog' })
+    $logDirRows     = @($SiteFindings | Where-Object { $_.Item -eq 'Syslog Log Directory' })
 
     $sbWorst = if ($secureBootRows.Count -gt 0) { Get-WorstStatus ($secureBootRows | Select-Object -ExpandProperty Status) } else { 'Unable to Check' }
     $sbBad   = @($secureBootRows | Where-Object { $_.Status -ne 'Healthy' }).Count
@@ -472,7 +473,11 @@ function Get-SiteDashboardSummary {
     $syslogBad   = @($syslogRows | Where-Object { $_.Status -ne 'Healthy' }).Count
     $syslogText  = if ($syslogRows.Count -eq 0) { 'n/a' } elseif ($syslogWorst -eq 'Healthy') { 'Configured on all hosts' } else { "Not configured on $syslogBad host(s)" }
 
-    $SecurityStatus = Get-WorstStatus @($sbWorst, $acctWorst, $syslogWorst)
+    $logDirWorst = if ($logDirRows.Count -gt 0) { Get-WorstStatus ($logDirRows | Select-Object -ExpandProperty Status) } else { 'Unable to Check' }
+    $logDirBad   = @($logDirRows | Where-Object { $_.Status -ne 'Healthy' }).Count
+    $logDirText  = if ($logDirRows.Count -eq 0) { 'n/a' } elseif ($logDirWorst -eq 'Healthy') { 'Configured on all hosts' } else { "Not configured on $logDirBad host(s)" }
+
+    $SecurityStatus = Get-WorstStatus @($sbWorst, $acctWorst, $syslogWorst, $logDirWorst)
 
     # Backup & DR - whether -BackupInfo was supplied for this site; the detail itself (appliance,
     # schedule, retention, status) comes straight from that parameter, never fabricated. A
@@ -595,6 +600,8 @@ function Get-SiteDashboardSummary {
         LocalAcctText     = $acctText
         SyslogStatus      = $syslogWorst
         SyslogText        = $syslogText
+        LogDirStatus      = $logDirWorst
+        LogDirText        = $logDirText
         SecurityStatus    = $SecurityStatus
         BackupSupplied    = $backupSupplied
         BackupDetail      = $backupDetail
@@ -1013,6 +1020,7 @@ $periodBody
               <div class="mini-stat $(Get-MiniStatVariant $s.SecureBootStatus)"><span class="mi-icon">&#128737;&#65039;</span><span class="mi-val" style="font-size:14px">$(ConvertTo-HtmlSafe $s.SecureBootText)</span><span class="mi-label">Secure Boot</span></div>
               <div class="mini-stat $(Get-MiniStatVariant $s.LocalAcctStatus)"><span class="mi-icon">&#128100;</span><span class="mi-val" style="font-size:13px">$(ConvertTo-HtmlSafe $s.LocalAcctText)</span><span class="mi-label">Local ESXi Users</span></div>
               <div class="mini-stat $(Get-MiniStatVariant $s.SyslogStatus)"><span class="mi-icon">&#128221;</span><span class="mi-val" style="font-size:13px">$(ConvertTo-HtmlSafe $s.SyslogText)</span><span class="mi-label">Syslog Configured</span></div>
+              <div class="mini-stat $(Get-MiniStatVariant $s.LogDirStatus)"><span class="mi-icon">&#128193;</span><span class="mi-val" style="font-size:13px">$(ConvertTo-HtmlSafe $s.LogDirText)</span><span class="mi-label">Syslog Log Directory</span></div>
             </div>
           </div>
 
