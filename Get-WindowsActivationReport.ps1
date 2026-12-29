@@ -4,7 +4,7 @@
 # Needs: PowerCLI (connected), ImportExcel module, and a Windows admin login for the VMs.
 # Run:   .\Get-WindowsActivationReport.ps1
 
-$ScriptBuild = 'WinActivation 2026-12-29.1'
+$ScriptBuild = 'WinActivation 2026-12-29.2'
 Write-Host "Build: $ScriptBuild" -ForegroundColor Cyan
 $ErrorActionPreference = 'Stop'
 
@@ -17,7 +17,7 @@ $Sites = @{                                   # vCenter IP = Site name
     '10.8.20.10'  = 'GOLF'
     '10.7.53.6'   = 'AMC'
 }
-$CredFiles = @('C:\temp\wincred.xml')         # tried in order; if none exists you are asked for a login
+$CredFiles = 'C:\temp\wincred*.xml'           # all matching files are used (wincred1.xml, wincred2.xml ...); none = you are asked
 $OutFile   = "C:\Temp\Windows_Activation_$(Get-Date -Format 'yyyyMMdd_HHmmss').xlsx"
 #endregion
 
@@ -48,7 +48,10 @@ $StatusText = @{
 if (-not (Get-Module -ListAvailable ImportExcel)) { throw 'ImportExcel is missing. Run: Install-Module ImportExcel -Scope CurrentUser' }
 $servers = @($global:DefaultVIServers | Where-Object { $_.IsConnected })
 if (-not $servers) { throw 'No connected vCenter. Run Connect-VIServer first.' }
-$creds = @($CredFiles | Where-Object { Test-Path $_ } | ForEach-Object { Import-Clixml $_ })
+$creds = @(foreach ($f in Get-ChildItem $CredFiles -ErrorAction SilentlyContinue | Sort-Object Name) {
+    try { $c = [pscredential](Import-Clixml $f.FullName); $c; Write-Host "Login file: $($f.Name) ($($c.UserName))" }
+    catch { Write-Warning "$($f.Name) skipped - it must be created on this PC by the same Windows user who runs this script" }
+})
 if (-not $creds) { $creds = @(Get-Credential -Message 'Windows admin login for the VMs') }
 if (-not $creds) { throw 'No Windows login was given.' }
 New-Item -ItemType Directory -Path (Split-Path $OutFile) -Force | Out-Null
@@ -81,6 +84,7 @@ Write-Host "Windows VMs found: $($list.Count)" -ForegroundColor Cyan
 
 #region ---------- Check each VM ----------
 $n = 0
+$lastGood = @{}                                # site -> login that worked last; it is tried first to limit failed logins
 $rows = foreach ($item in $list) {
     $n++; $vm = $item.VM; $v = $vm.ExtensionData
     Write-Host "[$n/$($list.Count)] $($item.Site) - $($vm.Name) ... " -NoNewline
@@ -93,9 +97,11 @@ $rows = foreach ($item in $list) {
     if ("$($vm.PowerState)" -ne 'PoweredOn') { $status = 'Unable to Check - VM is not powered on' }
     elseif (-not $v.Guest.GuestOperationsReady) { $status = 'Unable to Check - VMware Tools not ready' }
     else {
-        foreach ($cred in $creds) {
+        $good = $lastGood[$item.Site]
+        foreach ($cred in @($creds | Where-Object { $_ -eq $good }) + @($creds | Where-Object { $_ -ne $good })) {
             try {
                 $out = "$((Invoke-VMScript -VM $vm -Server $item.Server -GuestCredential $cred -ScriptText $GuestScript -ScriptType Powershell).ScriptOutput)"
+                $lastGood[$item.Site] = $cred
                 if ($out -match 'RESULT\|(.*?)\|(\w+)\|') {
                     $os = $Matches[1]; $code = $Matches[2]
                     $status = if ($StatusText[$code]) { $StatusText[$code] } else { "Unable to Check - Unknown license code $code" }
@@ -106,7 +112,7 @@ $rows = foreach ($item in $list) {
             } catch {
                 $status = "Unable to Check - $($_.Exception.Message)" -replace '\s+', ' '
                 if ($status -notmatch 'logon|login|password|authenticat|credential') { break }   # next login only if this one was rejected
-                $status = 'Unable to Check - Windows login rejected'
+                $status = "Unable to Check - Windows login rejected (tried $($creds.Count))"
             }
         }
     }
