@@ -1,10 +1,10 @@
 # Get-WindowsActivationReport.ps1
-# Lists every Windows VM on the ALREADY CONNECTED vCenters: Site, VM Name, IP, Full OS, Activation Status.
+# Lists every Windows VM on the ALREADY CONNECTED vCenters: #, Site, VM Name, IP, Full OS, Activation Status.
 # Read-only. Output: one-tab Excel file in C:\Temp. Templates and Linux VMs are not listed.
 # Needs: PowerCLI (connected), ImportExcel module, and a Windows admin login for the VMs.
 # Run:   .\Get-WindowsActivationReport.ps1
 
-$ScriptBuild = 'WinActivation 2026-12-29.2'
+$ScriptBuild = 'WinActivation 2026-12-29.3'
 Write-Host "Build: $ScriptBuild" -ForegroundColor Cyan
 $ErrorActionPreference = 'Stop'
 
@@ -126,22 +126,24 @@ $rows = foreach ($item in $list) {
 
 #region ---------- Excel ----------
 Import-Module ImportExcel
-$xl = $rows | Sort-Object Site, 'VM Name' | Export-Excel -Path $OutFile -WorksheetName 'Windows Activation' -TableName 'WindowsActivation' `
+$i = 0
+$xl = $rows | Sort-Object Site, 'VM Name' | ForEach-Object { $i++; $_ | Select-Object @{ n = '#'; e = { $i } }, * } | Export-Excel -Path $OutFile -WorksheetName 'Windows Activation' -TableName 'WindowsActivation' `
     -TableStyle Medium2 -FreezeTopRow -NoNumberConversion '*' -PassThru
 $ws = $xl.Workbook.Worksheets['Windows Activation']
 $last = $ws.Dimension.End.Row
 function Color($Hex) { [System.Drawing.ColorTranslator]::FromHtml($Hex) }
 
-Set-ExcelRange -Worksheet $ws -Range "A1:E$last" -FontName 'Calibri' -FontSize 11 -VerticalAlignment Center -BorderTop Thin -BorderBottom Thin -BorderLeft Thin -BorderRight Thin -BorderColor (Color '#BFBFBF')
-Set-ExcelRange -Worksheet $ws -Range 'A1:E1' -Bold -FontSize 12 -FontColor (Color '#FFFFFF') -BackgroundColor (Color '#1F3864') -HorizontalAlignment Center
+Set-ExcelRange -Worksheet $ws -Range "A1:F$last" -FontName 'Calibri' -FontSize 11 -VerticalAlignment Center -BorderTop Thin -BorderBottom Thin -BorderLeft Thin -BorderRight Thin -BorderColor (Color '#BFBFBF')
+Set-ExcelRange -Worksheet $ws -Range 'A1:F1' -Bold -FontSize 12 -FontColor (Color '#FFFFFF') -BackgroundColor (Color '#1F3864') -HorizontalAlignment Center
 $ws.Row(1).Height = 26
-$widths = 18, 32, 30, 58, 62
-1..5 | ForEach-Object { $ws.Column($_).Width = $widths[$_ - 1] }
-$ws.Cells["C2:E$last"].Style.WrapText = $true
+$widths = 7, 18, 32, 30, 58, 62
+1..6 | ForEach-Object { $ws.Column($_).Width = $widths[$_ - 1] }
+$ws.Cells["D2:F$last"].Style.WrapText = $true
+$ws.Cells["A2:A$last"].Style.HorizontalAlignment = 'Center'
 
 # Green = activated, red = not activated, yellow = could not be checked
 foreach ($c in @(('Activated', '#C6EFCE', '#006100'), ('Not Activated', '#FFC7CE', '#9C0006'), ('Unable to Check', '#FFEB9C', '#7F6000'))) {
-    Add-ConditionalFormatting -Worksheet $ws -Address "E2:E$last" -RuleType BeginsWith -ConditionValue $c[0] -BackgroundColor (Color $c[1]) -ForegroundColor (Color $c[2]) -Bold
+    Add-ConditionalFormatting -Worksheet $ws -Address "F2:F$last" -RuleType BeginsWith -ConditionValue $c[0] -BackgroundColor (Color $c[1]) -ForegroundColor (Color $c[2]) -Bold
 }
 $ws.PrinterSettings.Orientation = 'Landscape'
 $ws.PrinterSettings.FitToPage = $true
