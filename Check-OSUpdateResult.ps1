@@ -1,4 +1,4 @@
-# Read-only: shows last restart, old and new Windows build with install dates, and installed KBs. Changes nothing.
+# Read-only: shows last restart, old and new Windows build with install dates, installed KBs, and what started the restart. Changes nothing.
 # Restart comes first, so it is visible in the Intune column. Times are the device's own clock.
 $ProgressPreference = 'SilentlyContinue'
 try {
@@ -34,6 +34,17 @@ try {
     $kbTxt = 'Not found'; if ($kbs.Count) { $kbTxt = $kbs -join ', ' }
     $oldVer = 'Not found'; $oldDate = 'Not found'
     if ($old) { $oldVer = "$($cv.CurrentBuild).$($old.Rev)"; $oldDate = $old.Time.ToString($fmt, $ci) }
+    # Windows records which program and account asked for each restart (System log, event 1074).
+    # An update can restart twice, so show every request from the hour before the last start.
+    $names = @{ 'MoUsoCoreWorker.exe' = 'Windows Update'; 'TrustedInstaller.exe' = 'Windows update installer' }
+    $req = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'User32'; Id = 1074
+            StartTime = $boot.AddHours(-1); EndTime = $boot.AddMinutes(1) } -ErrorAction SilentlyContinue |
+        Sort-Object TimeCreated | ForEach-Object {
+            $exe = Split-Path ($_.Properties[0].Value -replace '\s+\([^)]*\)$', '') -Leaf
+            if ($names[$exe]) { $exe = "$($names[$exe]) [$exe]" }
+            "$exe / $($_.Properties[6].Value) at $($_.TimeCreated.ToString($fmt, $ci))"
+        })
+    $by = 'No record found'; if ($req.Count) { $by = $req -join ', then ' }
     $now = Get-Date
     # The time now changes on every run, because Intune may not send a result that is the same as the last one
     # Must stay on ONE line: Intune keeps only the last line of the output
@@ -44,6 +55,7 @@ try {
         "4) Old OS version: $oldVer (installed $oldDate)"
         "5) Current OS version: $newTxt (installed $inst)"
         "6) Installed OS updates (KBs): $kbTxt"
+        "7) Restart started by: $by"
     ) -join '  |  ')
 } catch {
     Write-Output ("Failed at $(Get-Date -Format s): " + ($_.Exception.Message -replace '\s+', ' '))
