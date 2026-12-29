@@ -1,0 +1,147 @@
+# Get-WindowsActivationReport.ps1
+# Lists every Windows VM on the ALREADY CONNECTED vCenters: Site, VM Name, IP, Full OS, Activation Status.
+# Read-only. Output: one-tab Excel file in C:\Temp. Templates and Linux VMs are not listed.
+# Needs: PowerCLI (connected), ImportExcel module, and a Windows admin login for the VMs.
+# Run:   .\Get-WindowsActivationReport.ps1
+
+$ScriptBuild = 'WinActivation 2026-12-29.1'
+Write-Host "Build: $ScriptBuild" -ForegroundColor Cyan
+$ErrorActionPreference = 'Stop'
+
+#region ---------- SETTINGS (edit here) ----------
+$Sites = @{                                   # vCenter IP = Site name
+    '10.50.10.10' = 'SixFlags'                # VMs named AQ* on this vCenter are reported as AquaArabia
+    '10.52.6.140' = 'SEVEN Tabuk'
+    '10.61.6.140' = 'SEVEN ABHA'
+    '10.11.7.120' = 'SEVEN Alhamra'
+    '10.8.20.10'  = 'GOLF'
+    '10.7.53.6'   = 'AMC'
+}
+$CredFiles = @('C:\temp\wincred.xml')         # tried in order; if none exists you are asked for a login
+$OutFile   = "C:\Temp\Windows_Activation_$(Get-Date -Format 'yyyyMMdd_HHmmss').xlsx"
+#endregion
+
+# Runs inside each VM: real OS name + Windows license status (the same source slmgr uses)
+$GuestScript = @'
+$ErrorActionPreference = 'Stop'
+try {
+    $os = (Get-WmiObject Win32_OperatingSystem).Caption -replace '[\u00AE\u2122]', ''
+    $lic = @(Get-WmiObject SoftwareLicensingProduct -Filter 'PartialProductKey IS NOT NULL' |
+        Where-Object { $_.ApplicationID -eq '55c92734-d682-4d71-983e-d6ec3f16059f' -and -not $_.LicenseIsAddon } |
+        ForEach-Object { [int]$_.LicenseStatus })
+    $code = if ($lic -contains 1) { 1 } elseif ($lic.Count) { $lic[0] } else { 'NoKey' }
+    'RESULT|' + $os.Trim() + '|' + $code + '|'
+} catch { 'FAILED|' + $_.Exception.Message + '|' }
+'@
+$StatusText = @{
+    '1' = 'Activated'
+    '0' = 'Not Activated - Unlicensed'
+    '2' = 'Not Activated - Grace period'
+    '3' = 'Not Activated - Grace period (expired or hardware changed)'
+    '4' = 'Not Activated - Non-genuine grace period'
+    '5' = 'Not Activated - Notification mode'
+    '6' = 'Not Activated - Extended grace period'
+    'NoKey' = 'Not Activated - No product key'
+}
+
+#region ---------- Checks ----------
+if (-not (Get-Module -ListAvailable ImportExcel)) { throw 'ImportExcel is missing. Run: Install-Module ImportExcel -Scope CurrentUser' }
+$servers = @($global:DefaultVIServers | Where-Object { $_.IsConnected })
+if (-not $servers) { throw 'No connected vCenter. Run Connect-VIServer first.' }
+$creds = @($CredFiles | Where-Object { Test-Path $_ } | ForEach-Object { Import-Clixml $_ })
+if (-not $creds) { $creds = @(Get-Credential -Message 'Windows admin login for the VMs') }
+if (-not $creds) { throw 'No Windows login was given.' }
+New-Item -ItemType Directory -Path (Split-Path $OutFile) -Force | Out-Null
+#endregion
+
+#region ---------- Find all Windows VMs ----------
+$seen = @{}
+$list = @(foreach ($srv in $servers) {
+    $id = "$($srv.ExtensionData.Content.About.InstanceUuid)"
+    if ($id -and $seen[$id]) { continue }     # same vCenter connected twice (IP and name)
+    $seen[$id] = $true
+
+    # Site from the vCenter IP (also works when connected by name); unknown vCenter = its own name
+    $ips  = @($srv.Name) + @(try { [Net.Dns]::GetHostAddresses($srv.Name) | ForEach-Object { "$_" } } catch { })
+    $site = $ips | Where-Object { $Sites[$_] } | ForEach-Object { $Sites[$_] } | Select-Object -First 1
+    if (-not $site) { $site = $srv.Name; Write-Warning "$($srv.Name) is not in `$Sites - its name is used as the site" }
+
+    foreach ($vm in Get-VM -Server $srv) {
+        $v = $vm.ExtensionData
+        # What VMware Tools reports wins; the VM's configured OS is used only if Tools reports nothing
+        $winVM = if ($v.Guest.GuestFamily) { $v.Guest.GuestFamily -eq 'windowsGuest' } else { $v.Config.GuestId -like 'win*' }
+        if ($winVM) {
+            [pscustomobject]@{ VM = $vm; Server = $srv; Site = $(if ($site -eq 'SixFlags' -and $vm.Name -like 'AQ*') { 'AquaArabia' } else { $site }) }
+        }
+    }
+})
+if (-not $list) { throw 'No Windows VMs found on the connected vCenters.' }
+Write-Host "Windows VMs found: $($list.Count)" -ForegroundColor Cyan
+#endregion
+
+#region ---------- Check each VM ----------
+$n = 0
+$rows = foreach ($item in $list) {
+    $n++; $vm = $item.VM; $v = $vm.ExtensionData
+    Write-Host "[$n/$($list.Count)] $($item.Site) - $($vm.Name) ... " -NoNewline
+
+    $ip = @(@($v.Guest.IpAddress) + @($v.Guest.Net | ForEach-Object { $_.IpAddress }) |
+        Where-Object { $_ -match '^\d+(\.\d+){3}$' -and $_ -notlike '169.254.*' } | Select-Object -Unique) -join ', '
+    $os = if ($v.Guest.GuestFullName) { $v.Guest.GuestFullName } else { $v.Config.GuestFullName }
+    $os = "$os (per vCenter)"                 # replaced below by the exact name read from Windows
+
+    if ("$($vm.PowerState)" -ne 'PoweredOn') { $status = 'Unable to Check - VM is not powered on' }
+    elseif (-not $v.Guest.GuestOperationsReady) { $status = 'Unable to Check - VMware Tools not ready' }
+    else {
+        foreach ($cred in $creds) {
+            try {
+                $out = "$((Invoke-VMScript -VM $vm -Server $item.Server -GuestCredential $cred -ScriptText $GuestScript -ScriptType Powershell).ScriptOutput)"
+                if ($out -match 'RESULT\|(.*?)\|(\w+)\|') {
+                    $os = $Matches[1]; $code = $Matches[2]
+                    $status = if ($StatusText[$code]) { $StatusText[$code] } else { "Unable to Check - Unknown license code $code" }
+                }
+                elseif ($out -match 'FAILED\|([^|]*)\|') { $status = "Unable to Check - $($Matches[1])" }
+                else { $status = 'Unable to Check - No answer from Windows' }
+                break
+            } catch {
+                $status = "Unable to Check - $($_.Exception.Message)" -replace '\s+', ' '
+                if ($status -notmatch 'logon|login|password|authenticat|credential') { break }   # next login only if this one was rejected
+                $status = 'Unable to Check - Windows login rejected'
+            }
+        }
+    }
+    Write-Host $status -ForegroundColor $(if ($status -eq 'Activated') { 'Green' } elseif ($status -like 'Not*') { 'Red' } else { 'Yellow' })
+
+    [pscustomobject]@{
+        'Site' = $item.Site; 'VM Name' = $vm.Name; 'IP' = $(if ($ip) { $ip } else { 'N/A' }); 'Full OS' = $os; 'Activation Status' = $status
+    }
+}
+#endregion
+
+#region ---------- Excel ----------
+Import-Module ImportExcel
+$xl = $rows | Sort-Object Site, 'VM Name' | Export-Excel -Path $OutFile -WorksheetName 'Windows Activation' -TableName 'WindowsActivation' `
+    -TableStyle Medium2 -FreezeTopRow -NoNumberConversion '*' -PassThru
+$ws = $xl.Workbook.Worksheets['Windows Activation']
+$last = $ws.Dimension.End.Row
+function Color($Hex) { [System.Drawing.ColorTranslator]::FromHtml($Hex) }
+
+Set-ExcelRange -Worksheet $ws -Range "A1:E$last" -FontName 'Calibri' -FontSize 11 -VerticalAlignment Center -BorderTop Thin -BorderBottom Thin -BorderLeft Thin -BorderRight Thin -BorderColor (Color '#BFBFBF')
+Set-ExcelRange -Worksheet $ws -Range 'A1:E1' -Bold -FontSize 12 -FontColor (Color '#FFFFFF') -BackgroundColor (Color '#1F3864') -HorizontalAlignment Center
+$ws.Row(1).Height = 26
+$widths = 18, 32, 30, 58, 62
+1..5 | ForEach-Object { $ws.Column($_).Width = $widths[$_ - 1] }
+$ws.Cells["C2:E$last"].Style.WrapText = $true
+
+# Green = activated, red = not activated, yellow = could not be checked
+foreach ($c in @(('Activated', '#C6EFCE', '#006100'), ('Not Activated', '#FFC7CE', '#9C0006'), ('Unable to Check', '#FFEB9C', '#7F6000'))) {
+    Add-ConditionalFormatting -Worksheet $ws -Address "E2:E$last" -RuleType BeginsWith -ConditionValue $c[0] -BackgroundColor (Color $c[1]) -ForegroundColor (Color $c[2]) -Bold
+}
+$ws.PrinterSettings.Orientation = 'Landscape'
+$ws.PrinterSettings.FitToPage = $true
+$ws.PrinterSettings.FitToHeight = 0
+Close-ExcelPackage $xl
+#endregion
+
+$rows | Group-Object { ($_.'Activation Status' -split ' - ')[0] } | ForEach-Object { Write-Host "$($_.Name): $($_.Count)" }
+Write-Host "Report saved: $OutFile" -ForegroundColor Green
