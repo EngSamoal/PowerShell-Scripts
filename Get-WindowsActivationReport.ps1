@@ -4,7 +4,7 @@
 # Needs: PowerCLI (connected), ImportExcel module, and a Windows admin login for the VMs.
 # Run:   .\Get-WindowsActivationReport.ps1
 
-$ScriptBuild = 'WinActivation 2026-12-29.3'
+$ScriptBuild = 'WinActivation 2026-12-29.4'
 Write-Host "Build: $ScriptBuild" -ForegroundColor Cyan
 $ErrorActionPreference = 'Stop'
 
@@ -19,6 +19,13 @@ $Sites = @{                                   # vCenter IP = Site name
 }
 $CredFiles = 'C:\temp\wincred*.xml'           # all matching files are used (wincred1.xml, wincred2.xml ...); none = you are asked
 $OutFile   = "C:\Temp\Windows_Activation_$(Get-Date -Format 'yyyyMMdd_HHmmss').xlsx"
+$Colors = @{                                  # background, text
+    'Header'          = '#0F766E', '#FFFFFF'  # teal
+    'Stripe'          = '#E6F4F1', '#000000'  # light teal, every second row
+    'Activated'       = '#1E8449', '#FFFFFF'  # green
+    'Not Activated'   = '#C0392B', '#FFFFFF'  # red
+    'Unable to Check' = '#F5B041', '#3D2B00'  # amber
+}
 #endregion
 
 # Runs inside each VM: real OS name + Windows license status (the same source slmgr uses)
@@ -128,23 +135,24 @@ $rows = foreach ($item in $list) {
 Import-Module ImportExcel
 $i = 0
 $xl = $rows | Sort-Object Site, 'VM Name' | ForEach-Object { $i++; $_ | Select-Object @{ n = '#'; e = { $i } }, * } | Export-Excel -Path $OutFile -WorksheetName 'Windows Activation' -TableName 'WindowsActivation' `
-    -TableStyle Medium2 -FreezeTopRow -NoNumberConversion '*' -PassThru
+    -TableStyle None -FreezeTopRow -NoNumberConversion '*' -PassThru
 $ws = $xl.Workbook.Worksheets['Windows Activation']
 $last = $ws.Dimension.End.Row
 function Color($Hex) { [System.Drawing.ColorTranslator]::FromHtml($Hex) }
 
 Set-ExcelRange -Worksheet $ws -Range "A1:F$last" -FontName 'Calibri' -FontSize 11 -VerticalAlignment Center -BorderTop Thin -BorderBottom Thin -BorderLeft Thin -BorderRight Thin -BorderColor (Color '#BFBFBF')
-Set-ExcelRange -Worksheet $ws -Range 'A1:F1' -Bold -FontSize 12 -FontColor (Color '#FFFFFF') -BackgroundColor (Color '#1F3864') -HorizontalAlignment Center
+Set-ExcelRange -Worksheet $ws -Range 'A1:F1' -Bold -FontSize 12 -FontColor (Color $Colors['Header'][1]) -BackgroundColor (Color $Colors['Header'][0]) -HorizontalAlignment Center
 $ws.Row(1).Height = 26
 $widths = 7, 18, 32, 30, 58, 62
 1..6 | ForEach-Object { $ws.Column($_).Width = $widths[$_ - 1] }
 $ws.Cells["D2:F$last"].Style.WrapText = $true
 $ws.Cells["A2:A$last"].Style.HorizontalAlignment = 'Center'
 
-# Green = activated, red = not activated, yellow = could not be checked
-foreach ($c in @(('Activated', '#C6EFCE', '#006100'), ('Not Activated', '#FFC7CE', '#9C0006'), ('Unable to Check', '#FFEB9C', '#7F6000'))) {
-    Add-ConditionalFormatting -Worksheet $ws -Address "F2:F$last" -RuleType BeginsWith -ConditionValue $c[0] -BackgroundColor (Color $c[1]) -ForegroundColor (Color $c[2]) -Bold
+# Status colours, then stripes (SUBTOTAL counts visible rows only, so stripes stay even when filtered)
+foreach ($t in 'Activated', 'Not Activated', 'Unable to Check') {
+    Add-ConditionalFormatting -Worksheet $ws -Address "F2:F$last" -RuleType BeginsWith -ConditionValue $t -BackgroundColor (Color $Colors[$t][0]) -ForegroundColor (Color $Colors[$t][1]) -Bold
 }
+Add-ConditionalFormatting -Worksheet $ws -Address "A2:E$last" -RuleType Expression -ConditionValue '=MOD(SUBTOTAL(103,$B$2:$B2),2)=0' -BackgroundColor (Color $Colors['Stripe'][0]) -ForegroundColor (Color $Colors['Stripe'][1])
 $ws.PrinterSettings.Orientation = 'Landscape'
 $ws.PrinterSettings.FitToPage = $true
 $ws.PrinterSettings.FitToHeight = 0
